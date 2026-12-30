@@ -6,6 +6,9 @@ import { Listener } from './listen.js';
 import { makeWorld } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye, ZOOM } from './camera.js';
 
+// An older cached page with newer code: fetch the matching page once.
+const VERSION = '1230151015';
+if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
 const COLS = 4, ROWS = 3, GAP = 1.3;               // hit plane: 4 x 3 cells at z = 0
