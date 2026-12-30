@@ -168,5 +168,10 @@ export function makeWorld(canvas, reduce) {
     if (!probed) { probed = true; probe(); } composer.render(dt);
     slow = dt > 0.024 ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && quality > 0.55 && !hq) { quality -= 0.15; slow = 0; relayout(); } // keep weak phones smooth
   }
-  return { scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
+  /** Build every material's program ahead of time so the first cube, cut and shockwave do not stutter. */
+  function warm() {
+    const g = new THREE.Group(); for (const t of [false, true]) g.add(cube(t), half(t, 1), half(t, -1), guide(t)); g.add(new THREE.Mesh(UNIT, new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, blending: THREE.AdditiveBlending }))); g.position.set(0, 0, -300); scene.add(g);
+    const end = () => scene.remove(g); renderer.compileAsync ? renderer.compileAsync(scene, cam).then(end, end) : (renderer.compile(scene, cam), end());
+  }
+  return { warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
 }

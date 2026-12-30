@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { renderSong, SONGS } from './song.js';
+import { SONGS } from './song.js';
 import { makeMap, TAP } from './maps.js';
 import { analyse, mapFrom, Choreographer } from './automap.js';
 import { Listener } from './listen.js';
@@ -29,26 +29,44 @@ let diff = 'easy', mode = 'menu', busy = '';
 const AC = window.AudioContext || window.webkitAudioContext;
 const ac = new AC(); let song = null, src = null, startAt = 0, cursor = 0, playing = false;
 const ear = new Listener(ac);
+const jobs = {}, got = {};
+/** Built-in songs ship as audio files (song.js is the synth that made them). Reports real download progress. */
+function loadSong(g) {
+  return (jobs[g.id] ||= (async () => {
+    const r = await fetch(`songs/${g.id}.mp3`, { credentials: 'same-origin' }); if (!r.ok) throw new Error(r.status); const size = +r.headers.get('content-length') || 1.3e6, rd = r.body.getReader(), parts = []; let n = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; got[g.id] = Math.min(0.95, (n / size) * 0.95); bar(); }
+    const buf = await ac.decodeAudioData(await new Blob(parts).arrayBuffer()); got[g.id] = 1; rendered[g.id] = buf; return buf;
+  })().catch((e) => { delete jobs[g.id]; got[g.id] = 0; throw e; }));
+}
+function bar() { const m = /(\d+)%/.exec(busy), v = m ? m[1] / 100 : live || song ? 1 : got[track] || 0.03, el = $('load'); el.classList.toggle('done', v >= 1); el.setAttribute('aria-valuenow', Math.round(v * 100)); el.firstElementChild.style.transform = `scaleX(${v})`; }
+// A taste of the song when you pick it
+let pv = null, wantPreview = false;
+function hush() { if (!pv) return; const p = pv; pv = null; p.g.gain.setTargetAtTime(0, ac.currentTime, 0.08); p.s.stop(ac.currentTime + 0.5); setTimeout(() => p.g.disconnect(), 600); }
+function preview() {
+  hush(); if (!song || live || mode !== 'menu') return; ac.resume(); const s = ac.createBufferSource(), g = ac.createGain(), from = OFF + Math.floor((END * 0.38) / 16) * 16 * BEAT; s.buffer = song; s.loop = true; s.loopStart = from; s.loopEnd = Math.min(song.duration, from + 32 * BEAT);
+  g.gain.setValueAtTime(0, ac.currentTime); g.gain.linearRampToValueAtTime(0.55, ac.currentTime + 0.4); s.connect(g).connect(ear.analyser); s.start(0, from); pv = { s, g };
+}
 let lastOwn = 0;
 async function useOwn(i = lastOwn) {
   const g = SONGS[i]; lastOwn = i; stopLive(true); track = g.id; trackName = g.name; BEAT = 60 / g.bpm; OFF = 0; END = g.bars * 4; song = rendered[g.id] || null;
   charts.easy = makeMap(g, false); charts.hard = makeMap(g, true); charts.mine = readMine(); refresh(); if (song) return;
-  try { const b = (rendered[g.id] = await renderSong(g)); if (track === g.id) song = b; } catch { busy = 'That track failed to load. Try your own song.'; } refresh();
+  try { const b = await loadSong(g); if (track === g.id) { song = b; if (wantPreview) preview(); } } catch { if (track === g.id) busy = 'That track failed to load. Check your connection, or try your own song.'; } refresh();
 }
 let job = 0;
 async function useFile(file) {
-  if (!file) return; const id = ++job; stopLive(); $('play').disabled = true; busy = 'Reading the song'; refresh();
+  if (!file) return; hush(); wantPreview = false; const id = ++job; stopLive(); $('play').disabled = true; busy = 'Reading the song'; refresh();
   try {
     const buf = await ac.decodeAudioData(await file.arrayBuffer()); if (id !== job) return;
     if (buf.duration > 900) throw new Error('long'); if (buf.duration < 8) throw new Error('short');
     const a = await analyse(buf, (p) => { if (id === job) { busy = `Mapping the song, ${Math.round(p * 100)}%`; refresh(); } }); if (id !== job) return;
     song = buf; track = `${file.name}|${Math.round(buf.duration)}`; trackName = file.name.replace(/\.[^.]+$/, ''); BEAT = 60 / a.bpm; OFF = a.offset; END = Math.floor((buf.duration - OFF) / BEAT);
-    charts.easy = mapFrom(a, false); charts.hard = mapFrom(a, true); charts.mine = readMine(); busy = ''; if (diff === 'mine' && !charts.mine.length) diff = 'easy'; refresh();
+    charts.easy = mapFrom(a, false); charts.hard = mapFrom(a, true); charts.mine = readMine(); busy = ''; if (diff === 'mine' && !charts.mine.length) diff = 'easy'; refresh(); preview();
   } catch (e) { if (id !== job) return; busy = e.message === 'long' ? 'That song is over 15 minutes. Try a shorter one.' : e.message === 'short' ? 'That clip is too short to map.' : 'This browser could not read that file. Try an MP3, WAV or M4A.'; refresh(); }
 }
 // Shared tab: we listen now, but play it DELAY seconds later, so every hit is known in advance.
 let live = null;
 async function useTab() {
+  hush(); wantPreview = false;
   try {
     const opt = { video: true, audio: { suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, selfBrowserSurface: 'exclude' };
     if (window.CaptureController) { const cc = new CaptureController(); opt.controller = cc; var keep = () => { try { cc.setFocusBehavior('no-focus-change'); } catch { /* window share */ } }; }
@@ -76,7 +94,7 @@ function start(fromBeat, lead = 0) {
   src = ac.createBufferSource(); src.buffer = song; src.connect(ear.analyser);
   const t = ac.currentTime + 0.08 + lead, off = Math.max(0, OFF + fromBeat * BEAT); src.start(t, off); startAt = t - off; playing = true;
 }
-function halt() { if (src) { try { src.stop(); } catch { /* done */ } src.disconnect(); src = null; } playing = false; }
+function halt() { hush(); if (src) { try { src.stop(); } catch { /* done */ } src.disconnect(); src = null; } playing = false; }
 const nb = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate); { const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
 function chop(good) {
   const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = nb;
@@ -248,16 +266,19 @@ function refresh() {
   document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine'; });
   document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('menu').classList.toggle('cam', camOn);
   $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
-  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? 'Drop in a music file and it becomes a level.' : `${trackName}, ${Math.round(60 / BEAT)} BPM`; $('mineD').textContent = live ? 'Not available for a live tab' : charts.mine.length ? `${charts.mine.length} cubes placed by you` : 'Nothing here yet. Build one below.';
-  $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : ready ? 'Play' : 'Loading'; $('play').disabled = !ready || (!live && !n); $('edit').disabled = !ready || !!live;
-  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Play. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet. Open the chart editor to start.' : `${n} cubes. Songs you add stay on this device.`);
+  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? 'Drop in a music file and it becomes a level.' : `${trackName}, ${Math.round(60 / BEAT)} BPM`; $('mineD').textContent = live ? 'Not available for a live tab' : charts.mine.length ? `${charts.mine.length} cubes placed by you` : 'Your own chart for this song starts empty.';
+  const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('mineD').hidden = $('edit').hidden = diff !== 'mine'; $('edit').disabled = !ready || !!live;
+  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet.' : `${n} cubes. Songs you add stay on this device.`);
 }
-document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => $('song').click(); $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
+document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; wantPreview = true; useOwn(+b.dataset.s).then(() => { if (song && !pv) preview(); }); }; }); $('sFile').onclick = () => $('song').click(); $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
 if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
 addEventListener('dragover', (e) => { e.preventDefault(); if (mode === 'menu') $('drop').hidden = false; }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').hidden = true; });
 addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; if (mode === 'menu') useFile([...e.dataTransfer.files].find((f) => /^(audio|video)\//.test(f.type) || /\.(mp3|wav|m4a|ogg|flac)$/i.test(f.name))); });
 document.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { diff = b.dataset.d; undo.length = 0; refresh(); }; });
-$('play').onclick = () => begin(0); $('again').onclick = () => begin(0); $('back').onclick = () => setMode('menu'); $('edit').onclick = () => { ac.resume(); diff = 'mine'; cursor = 0; setMode('edit'); };
+$('play').onclick = () => { if (diff === 'mine' && !charts.mine.length && !live) $('edit').click(); else begin(0); }; $('again').onclick = () => begin(0); $('back').onclick = () => { go('play'); setMode('menu'); };
+function go(p) { const chart = p === 'chart'; if (chart) { diff = 'mine'; p = 'play'; } else if (p === 'play' && diff === 'mine' && !charts.mine.length) diff = 'easy'; if (p !== 'play') { hush(); wantPreview = false; } $('menu').dataset.p = p; $('menu').scrollTop = 0; if (mode === 'menu') refresh(); }
+document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => go(b.dataset.go); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && mode === 'menu') go('home'); }); $('edit').onclick = () => { hush(); ac.resume(); diff = 'mine'; cursor = 0; setMode('edit'); };
 $('quit').onclick = () => { if (live) { finish(); return; } const b = run.back; halt(); setMode(b); };
 addEventListener('keydown', (e) => { if (mode !== 'edit' || e.target.tagName === 'SELECT') return; if (e.code === 'Space') { e.preventDefault(); $('ePlay').click(); } else if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) $('eUndo').click(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && playing && !live) { if (mode === 'play') $('quit').click(); else stopEd(); } });
@@ -279,7 +300,7 @@ function tick(ts) {
   }
   lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > AHEAD) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
   for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; b.g.scale.setScalar(0.94 * Math.max(0.02, 1 - Math.pow(b.t / 0.62, 3))); if (b.t > 0.62) { scene.remove(b.g); bits.splice(i, 1); } }
-  world.frame(dt, ear.update(dt, playing), mode === 'menu' ? 0 : mode === 'result' ? 0.45 : 1, ear.spec); drawFx(dt); requestAnimationFrame(tick);
+  world.frame(dt, ear.update(dt, playing || !!pv), mode === 'menu' ? 0 : mode === 'result' ? 0.45 : 1, ear.spec); drawFx(dt); requestAnimationFrame(tick);
 }
 let lastT = 0; const ghosts = [];
 function drawFx(dt) {
@@ -295,5 +316,5 @@ function drawFx(dt) {
   g2.textAlign = 'center'; pops = pops.filter((p) => (p.t += dt) < 0.55);
   for (const p of pops) { g2.globalAlpha = 1 - p.t / 0.55; g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px ${UIF}`; g2.fillStyle = p.color; g2.fillText(p.text, p.x, p.y - 34 - (reduce ? 0 : p.t * 40)); } g2.globalAlpha = 1;
 }
-window.__kk = { hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
-setMode('menu'); useOwn(0); requestAnimationFrame(tick);
+window.__kk = { go, get pv() { return pv; }, hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
+setMode('menu'); useOwn(0).then(() => loadSong(SONGS[1]).catch(() => {})); requestAnimationFrame(tick); setTimeout(() => world.warm(), 400);

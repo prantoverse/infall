@@ -2,6 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>INFALL</title><meta name="description" content="A browser rhythm game. Slash and tap cubes as they fly out of a black hole, on any song you drop in.">
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+<link rel="modulepreload" href="game.js"><link rel="modulepreload" href="world.js"><link rel="modulepreload" href="song.js"><link rel="modulepreload" href="maps.js"><link rel="modulepreload" href="automap.js"><link rel="modulepreload" href="listen.js"><link rel="modulepreload" href="camera.js"><link rel="modulepreload" href="lib/three.module.min.js"><link rel="modulepreload" href="lib/postprocessing/EffectComposer.js"><link rel="modulepreload" href="lib/postprocessing/RenderPass.js"><link rel="modulepreload" href="lib/postprocessing/UnrealBloomPass.js"><link rel="modulepreload" href="lib/postprocessing/OutputPass.js"><link rel="modulepreload" href="lib/postprocessing/ShaderPass.js"><link rel="modulepreload" href="lib/postprocessing/MaskPass.js"><link rel="modulepreload" href="lib/postprocessing/Pass.js"><link rel="modulepreload" href="lib/shaders/CopyShader.js"><link rel="modulepreload" href="lib/shaders/LuminosityHighPassShader.js"><link rel="modulepreload" href="lib/shaders/OutputShader.js"><link rel="modulepreload" href="lib/geometries/RoundedBoxGeometry.js">
+<link rel="preload" href="songs/horizon.mp3" as="fetch" crossorigin>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%2302040a'/><circle cx='16' cy='16' r='9' fill='none' stroke='%2359b4ff' stroke-width='3'/></svg>">
 <style>
 /* Font sets to choose from: add ?font=1, 2, 3 or 4 to the link */
@@ -36,36 +39,34 @@ button:disabled{opacity:.38;cursor:default;pointer-events:none}
 .go:is(:hover,:focus-visible)::before{background:linear-gradient(100deg,#aef6ff80,#8fdcff73);box-shadow:0 0 54px #6fe6ffa6,inset 0 0 26px #ffffff8c}
 .go>.t{background:linear-gradient(180deg,#fff,#a9e8ff)!important;-webkit-background-clip:text!important;background-clip:text!important}
 #menu,#result{position:fixed;inset:0;overflow:auto;touch-action:pan-y;padding:max(24px,env(safe-area-inset-top)) 24px max(20px,env(safe-area-inset-bottom))}
-#menu{display:grid;align-content:safe center;justify-items:center;gap:clamp(22px,5vh,52px)}
+#menu{display:grid;align-items:safe center;justify-items:center}.doors,.two{perspective:1100px}
+.scr{display:none;width:min(1120px,100%);animation:enter .32s cubic-bezier(.2,.8,.3,1)}#menu[data-p=home] .home,#menu[data-p=play] .play,#menu[data-p=how] .how{display:grid;gap:clamp(18px,4vh,40px);justify-items:center}
+@keyframes enter{from{opacity:0;transform:translateZ(-160px)}}
+.doors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(14px,2.4vw,30px);width:min(900px,100%)}
+.door{display:grid;justify-items:center;align-content:center;gap:8px;min-height:230px;padding:24px 16px;border-radius:18px;background:linear-gradient(160deg,#16346366,#1a175c4d 55%,#3a145e4d);box-shadow:inset 0 0 0 1px #8fc8ff33,0 18px 50px #0008;transition:transform .22s,box-shadow .22s,background .22s}
+.door:first-child{transform:rotateY(9deg)}.door:last-child{transform:rotateY(-9deg)}
+.door:is(:hover,:focus-visible){transform:translateZ(46px);background:linear-gradient(160deg,#3fd8ff40,#6f8dff3d 55%,#a45cff3d);box-shadow:inset 0 0 0 1.5px #c9f3ff,0 0 46px #4fd4ff66}
+.door::before,.door::after{display:none}.door svg{width:64px;height:64px;margin-bottom:8px}.door>.t{font-size:25px}.door>.d{font-weight:500;font-size:15px;color:var(--dim)}
+.two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(16px,2.6vw,34px);width:100%;align-items:stretch}
+.pane{padding:24px 26px;border-radius:18px;background:linear-gradient(160deg,#10264d73,#130f4559 60%,#2a0f4a59);box-shadow:inset 0 0 0 1px #8fc8ff29,0 18px 50px #0008}.pane.left{transform:rotateY(7deg);transform-origin:right}.pane.right{transform:rotateY(-7deg);transform-origin:left}
+.three{grid-template-columns:repeat(3,auto);justify-content:start}.tag{display:inline-block;margin-left:10px;padding:1px 9px;border-radius:99px;font-size:13px;color:#04222b;background:linear-gradient(100deg,#7df3ff,#b9a7ff);vertical-align:3px}
+.foot{display:grid;grid-template-columns:auto 1fr auto;gap:24px;align-items:center;width:100%}.status{display:grid;gap:8px;justify-items:end;text-align:right}
+#load{width:min(340px,100%);height:6px;border-radius:9px;background:#8fc8ff26;overflow:hidden}#load i{display:block;height:100%;width:100%;border-radius:inherit;background:linear-gradient(90deg,#5be9ff,#a58bff);box-shadow:0 0 14px #5be9ff;transform:scaleX(0);transform-origin:0 0;transition:transform .15s}#load.done{visibility:hidden}
 #result{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;background:#01020799}
 h1{font:400 calc(clamp(40px,8.6vw,108px)*var(--ts))/1.05 var(--title),sans-serif;margin:0;letter-spacing:.1em;margin-right:-.1em;text-align:center;background:linear-gradient(178deg,#fff 18%,#c9f3ff 42%,#5ccfff 62%,#8a78ff 86%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 1px #ffffffa0) drop-shadow(0 0 14px #4fcbff99) drop-shadow(0 10px 26px #5a35ffb0);animation:breathe 5s ease-in-out infinite}
 @keyframes breathe{50%{filter:drop-shadow(0 0 2px #ffffffd0) drop-shadow(0 0 26px #63dcffcc) drop-shadow(0 12px 40px #7a45ffd0)}}
 h2{font:700 19px/1.2 var(--ui),sans-serif;margin:0 0 10px;color:#fff}h2:not(:first-child){margin-top:26px}
 p{margin:0;max-width:46ch}.dim{color:var(--dim);font-size:15px}b.s{color:var(--violet)}b.t{color:var(--amber)}
-.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr);gap:clamp(24px,5vw,84px);width:min(1180px,100%);align-items:start}
 .list{display:grid;gap:4px;margin:0 -14px}
 .pick{display:block;width:100%;text-align:left;padding:9px 14px 10px 20px}
 .pick>.t{font-size:20px;line-height:1.25;display:inline-block}.pick>.d{display:block;font-weight:500;font-size:15px;line-height:1.35;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
 .pick::after{content:"";position:absolute;left:4px;top:14px;bottom:14px;width:3px;border-radius:3px;background:var(--cyan);box-shadow:0 0 12px var(--cyan);transform:scaleY(0);transition:transform .18s}
 .pick.on::after{transform:none}.pick.on>.d,.pick:hover>.d{color:#d5e8fb}
-.start{display:grid;justify-items:center;gap:10px;text-align:center;margin-top:clamp(18px,4vh,44px)}
-details>summary{list-style:none;cursor:pointer}details>summary::-webkit-details-marker{display:none}
 .steps{display:grid;gap:16px;margin:0;padding:0;list-style:none}.steps li{display:grid;grid-template-columns:52px 1fr;gap:14px;align-items:center;font-size:15px;color:var(--dim)}.steps b{display:block;font-size:17px;color:#fff}.steps svg{width:52px;height:52px;overflow:visible}
-#menu:not(.cam) .c,#menu.cam .h{display:none}
 .row{display:flex;gap:4px;flex-wrap:wrap;justify-content:center;align-items:center}
-@media(max-width:860px){.cols{grid-template-columns:1fr;gap:26px;max-width:460px}.how{order:3}.start{position:fixed;z-index:2;left:0;right:0;bottom:0;margin:0;padding:34px 16px max(14px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#010207f2 38%)}#menu{align-content:start;gap:24px;padding-bottom:180px}.go{min-height:58px}
- details>summary h2{display:flex;justify-content:space-between}details>summary h2::after{content:"+";color:var(--cyan)}details[open]>summary h2::after{content:"\2212"}}
-#hud{position:fixed;top:max(14px,env(safe-area-inset-top));left:18px;right:18px;display:flex;justify-content:space-between;pointer-events:none;font-variant-numeric:tabular-nums;font-weight:700;font-size:32px;line-height:1;text-shadow:0 0 14px #4fcbff90}
-#hud small{display:block;font-size:15px;font-weight:500;color:var(--dim);margin-top:5px;text-shadow:none}#combo{text-align:right}
-#rank{font:400 calc(46px*var(--ts))/1 var(--title),sans-serif;margin-top:14px;color:#8ea4bd;opacity:.75}#rank[data-r=F]{color:#ff5a6e;opacity:1;text-shadow:0 0 16px #ff2d4aa0}#rank[data-r=B]{color:#b3a5ff;opacity:1;text-shadow:0 0 16px #8a6bffb0}#rank[data-r=A]{color:#6be6ff;opacity:1;text-shadow:0 0 18px #37c8ffc0}#rank[data-r=S]{color:#fff;opacity:1;text-shadow:0 0 6px #fff,0 0 22px #5be9ff,0 0 48px #7a6bff}#rank.up{animation:up .35s ease-out}@keyframes up{0%{transform:scale(1.7)}}
-#bar{position:fixed;top:0;left:0;height:3px;width:100%;background:linear-gradient(90deg,#5be9ff,#a58bff);box-shadow:0 0 12px #5be9ff;transform-origin:0 0;transform:scaleX(0)}
-#quit{position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom))}
-#ed{position:fixed;left:0;right:0;bottom:0;padding:10px 12px max(10px,env(safe-area-inset-bottom));background:#030914f0;display:grid;gap:8px}
-#tl{position:static;width:100%;height:70px;border-radius:6px;background:#01040b;cursor:pointer;touch-action:none}
-#msg{position:fixed;top:max(16px,env(safe-area-inset-top));left:12px;right:12px;margin:auto;text-align:center;pointer-events:none}
-#drop{position:fixed;inset:12px;border:2px dashed var(--cyan);border-radius:14px;display:grid;place-content:center;font-size:32px;font-weight:700;background:#010207b0;pointer-events:none}
-#me{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scale(-1.2,1.2);mix-blend-mode:screen;opacity:.2;filter:grayscale(1) contrast(1.5) brightness(.6) sepia(1) hue-rotate(175deg) saturate(3);pointer-events:none}
-@media(min-width:861px) and (max-height:780px){h1{font-size:calc(clamp(40px,6.4vw,82px)*var(--ts))}#menu{gap:20px;padding-top:16px;padding-bottom:12px}.pick{padding-top:6px;padding-bottom:7px}h2:not(:first-child){margin-top:14px}h2{margin-bottom:6px}}
+@media(max-width:860px){.doors,.two{grid-template-columns:minmax(0,1fr)}.door,.pane,.door:first-child,.door:last-child,.pane.left,.pane.right{transform:none}.door{grid-template-columns:auto 1fr;justify-items:start;text-align:left;min-height:104px;padding:16px 20px;column-gap:18px;row-gap:0}.door svg{grid-row:1/3;margin:0;width:56px;height:56px}.door>.t{align-self:end}.door>.d{align-self:start}
+ .pane{padding:18px 20px}#menu:not([data-p=home]){align-items:start;padding-bottom:150px}.foot{position:fixed;z-index:2;left:0;right:0;bottom:0;padding:30px 16px max(14px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#010207f5 32%);grid-template-columns:auto 1fr;gap:6px 12px}.status{grid-column:1/3;grid-row:1;justify-items:center;text-align:center}.foot>span:empty{display:none}.foot .go{justify-self:end;min-height:56px;padding:8px 40px}}
+@media(min-width:861px) and (max-height:760px){.pick{padding-top:6px;padding-bottom:7px}h2:not(:first-child){margin-top:14px}.pane{padding:18px 24px}.scr{gap:16px!important}}
 @media(prefers-reduced-motion:reduce){h1,#rank.up{animation:none}*{transition:none!important}}
 [hidden]{display:none!important}
 </style></head><body>
@@ -73,40 +74,41 @@ details>summary{list-style:none;cursor:pointer}details>summary::-webkit-details-
 <div id="hud" hidden><div id="score">0<small>score</small></div><div id="combo">0<small>combo</small><div id="rank" aria-label="Rank">C</div></div></div>
 <div id="msg" class="dim" role="status"></div><button id="quit" hidden>Stop</button>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="gv" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2be4ff"/><stop offset=".5" stop-color="#4a5cff"/><stop offset="1" stop-color="#a01cff"/></linearGradient><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe14a"/><stop offset=".5" stop-color="#ffab1f"/><stop offset="1" stop-color="#ff4f5e"/></linearGradient></defs></svg>
-<main id="menu"><h1>INFALL</h1>
- <div class="cols">
-  <details class="how" id="howBox"><summary><h2>How to play</h2></summary><ul class="steps">
-   <li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="5" width="42" height="42" rx="9" fill="url(#gv)"/><rect x="13" y="13" width="26" height="26" rx="3" fill="#0a0622" fill-opacity=".62" stroke="#fff" stroke-opacity=".35"/><path d="M18 26h16M28 20l6 6-6 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="h"><b>Slash violet</b>Swipe through it, the way the arrow points.</span><span class="c"><b>Swing at violet</b>Cut through it with your hand, the way the arrow points.</span></li>
-   <li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="5" width="42" height="42" rx="9" fill="url(#gg)"/><rect x="13" y="13" width="26" height="26" rx="3" fill="#0a0622" fill-opacity=".62" stroke="#fff" stroke-opacity=".35"/><circle cx="26" cy="26" r="7.5" fill="none" stroke="#fff" stroke-width="3"/><circle cx="26" cy="26" r="2" fill="#fff"/></svg><span class="h"><b>Tap gold</b>One quick touch or click, no swipe.</span><span class="c"><b>Touch gold</b>Put your hand on it.</span></li>
-   <li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="3" y="3" width="46" height="46" fill="none" stroke="#b3a5ff" stroke-width="2" stroke-opacity=".5"/><rect x="9" y="9" width="34" height="34" fill="none" stroke="#b3a5ff" stroke-width="2.5"/><rect x="16" y="16" width="20" height="20" rx="4" fill="url(#gv)"/></svg><span><b>Wait for the outline</b>It shrinks onto the cube. Hit when they meet.</span></li>
-   <li class="c"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="13" r="7" fill="none" stroke="#5be9ff" stroke-width="3"/><path d="M26 22v16M26 26L9 17M26 26l17-9" fill="none" stroke="#5be9ff" stroke-width="3" stroke-linecap="round"/></svg><span><b>Sit back a little</b>The camera needs to see both your arms.</span></li></ul></details>
-  <section><h2>Song</h2><div class="list">
-   <button class="pick" data-s="0"><span class="t">First Light</span><span class="d">Bright and steady. 124 BPM, 1:02. Start here.</span></button>
-   <button class="pick" data-s="1"><span class="t">Tidal Lock</span><span class="d">Dark and fast, with a broken beat. 146 BPM, 1:06.</span></button>
-   <button class="pick" id="sFile"><span class="t">Play your own song</span><span class="d" id="name"></span></button>
-   <button class="pick" id="sTab"><span class="t">Play from a browser tab</span><span class="d">Share a tab with music and it becomes a level, live.</span></button><input id="song" type="file" accept="audio/*,video/mp4" hidden></div>
-   <div class="start"><button id="play" class="go" disabled><span class="t" id="playT">Loading</span></button><p id="info" class="dim" role="status"></p></div></section>
-  <section><h2>Difficulty</h2><div class="list" role="group" aria-label="Difficulty">
-   <button class="pick" data-d="easy"><span class="t">Easy</span><span class="d">Room to breathe</span></button>
-   <button class="pick" data-d="hard"><span class="t">Hard</span><span class="d">Follows almost every note</span></button>
-   <button class="pick" data-d="mine"><span class="t">My chart</span><span class="d" id="mineD"></span></button></div>
-   <button id="edit" style="margin-left:-8px" disabled><span class="t">Open the chart editor</span></button>
-   <h2>Mode</h2><div class="list" role="group" aria-label="Mode">
-   <button class="pick" id="cTouch"><span class="t">Touch or mouse</span><span class="d">Your finger or cursor is the blade</span></button>
-   <button class="pick" id="cCam"><span class="t">Camera</span><span class="d">Your arms are the blades. Video stays on your device.</span></button></div></section>
- </div>
+<main id="menu" data-p="home">
+ <section class="scr home"><h1>INFALL</h1>
+  <div class="doors">
+   <button class="door" data-go="play"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="5" width="42" height="42" rx="9" fill="url(#gv)"/><rect x="13" y="13" width="26" height="26" rx="3" fill="#0a0622" fill-opacity=".62" stroke="#fff" stroke-opacity=".35"/><path d="M18 26h16M28 20l6 6-6 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="t">Play</span><span class="d">Pick a song and slash</span></button>
+   <button class="door" data-go="how"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="5" width="42" height="42" rx="9" fill="url(#gg)"/><rect x="13" y="13" width="26" height="26" rx="3" fill="#0a0622" fill-opacity=".62" stroke="#fff" stroke-opacity=".35"/><circle cx="26" cy="26" r="7.5" fill="none" stroke="#fff" stroke-width="3"/><circle cx="26" cy="26" r="2" fill="#fff"/></svg><span class="t">How to play</span><span class="d">Three things to know</span></button>
+   <button class="door" data-go="chart"><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="30" width="12" height="12" rx="3" fill="url(#gv)"/><rect x="20" y="18" width="12" height="12" rx="3" fill="url(#gg)"/><rect x="35" y="8" width="12" height="12" rx="3" fill="url(#gv)"/><path d="M5 47h42" stroke="#5be9ff" stroke-width="2" stroke-opacity=".6"/></svg><span class="t">Make a chart</span><span class="d">Place your own cubes</span></button>
+  </div></section>
+ <section class="scr play"><div class="two">
+   <div class="pane left"><h2>Song</h2><div class="list">
+    <button class="pick" data-s="0"><span class="t">First Light</span><span class="d">Bright and steady. 124 BPM, 1:02. Start here.</span></button>
+    <button class="pick" data-s="1"><span class="t">Tidal Lock</span><span class="d">Dark and fast, with a broken beat. 146 BPM, 1:06.</span></button>
+    <button class="pick" id="sFile"><span class="t">Play your own song</span><span class="d" id="name"></span></button>
+    <button class="pick" id="sTab"><span class="t">Play from a browser tab</span><span class="d">Share a tab with music and it becomes a level, live.</span></button><input id="song" type="file" accept="audio/*,video/mp4" hidden></div></div>
+   <div class="pane right"><h2>Mode</h2><div class="list" role="group" aria-label="Mode">
+    <button class="pick" id="cCam"><span class="t">Hands</span><span class="tag">Recommended</span><span class="d">Your arms are the blades. Needs a webcam. Video stays on your device.</span></button>
+    <button class="pick" id="cTouch"><span class="t">Mouse or touch</span><span class="d">Your cursor or finger is the blade</span></button></div>
+    <h2>Difficulty</h2><div class="list three" role="group" aria-label="Difficulty">
+    <button class="pick" data-d="easy"><span class="t">Easy</span></button><button class="pick" data-d="hard"><span class="t">Hard</span></button><button class="pick" data-d="mine"><span class="t">My chart</span></button></div>
+    <p class="dim" id="mineD"></p><button id="edit" style="margin-left:-14px" disabled><span class="t">Open the chart editor</span></button></div>
+  </div>
+  <div class="foot"><button data-go="home"><span class="t">Back</span></button><div class="status"><p id="info" class="dim" role="status"></p><div id="load" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i></div></div><button id="play" class="go" disabled><span class="t" id="playT">Loading</span></button></div></section>
+ <section class="scr how"><div class="two">
+   <div class="pane left"><h2>The cubes</h2><ul class="steps"><li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="5" width="42" height="42" rx="9" fill="url(#gv)"/><rect x="13" y="13" width="26" height="26" rx="3" fill="#0a0622" fill-opacity=".62" stroke="#fff" stroke-opacity=".35"/><path d="M18 26h16M28 20l6 6-6 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b>Violet: slash it</b>Cut through, the way the arrow points.</span></li><li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="5" y="5" width="42" height="42" rx="9" fill="url(#gg)"/><rect x="13" y="13" width="26" height="26" rx="3" fill="#0a0622" fill-opacity=".62" stroke="#fff" stroke-opacity=".35"/><circle cx="26" cy="26" r="7.5" fill="none" stroke="#fff" stroke-width="3"/><circle cx="26" cy="26" r="2" fill="#fff"/></svg><span><b>Gold: touch it</b>One quick touch, no slash.</span></li><li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="3" y="3" width="46" height="46" fill="none" stroke="#b3a5ff" stroke-width="2" stroke-opacity=".5"/><rect x="9" y="9" width="34" height="34" fill="none" stroke="#b3a5ff" stroke-width="2.5"/><rect x="16" y="16" width="20" height="20" rx="4" fill="url(#gv)"/></svg><span><b>Wait for the outline</b>It shrinks onto the cube. Hit when they meet.</span></li></ul></div>
+   <div class="pane right"><h2>Your blades</h2><ul class="steps"><li><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="13" r="7" fill="none" stroke="#5be9ff" stroke-width="3"/><path d="M26 22v16M26 26L9 17M26 26l17-9" fill="none" stroke="#5be9ff" stroke-width="3" stroke-linecap="round"/></svg><span><b>Hands, recommended</b>Sit back so the webcam sees both arms, then swing.</span></li><li><svg viewBox="0 0 52 52" aria-hidden="true"><rect x="15" y="7" width="22" height="38" rx="11" fill="none" stroke="#8aa6ff" stroke-width="3"/><path d="M26 14v7" stroke="#8aa6ff" stroke-width="3" stroke-linecap="round"/></svg><span><b>Mouse or touch</b>Hold and swipe to slash. Click or tap for gold.</span></li></ul><h2>Ranks</h2><p class="dim">Keep your combo alive: C, B at 10, A at 25, S at 50. One miss and it's F.</p></div>
+  </div><div class="foot"><button data-go="home"><span class="t">Back</span></button><span></span><button class="go" data-go="play"><span class="t">Play</span></button></div></section>
 </main>
-<div id="result" hidden><h1 id="rk"></h1><p id="rs"></p><div class="row"><button id="again" class="go"><span class="t">Again</span></button><button id="back">Menu</button></div></div>
+<div id="result" hidden><h1 id="rk"></h1><p id="rs"></p><div class="row"><button id="again" class="go"><span class="t">Again</span></button><button id="back">Songs</button></div></div>
 <div id="ed" hidden><canvas id="tl" aria-label="Timeline"></canvas>
  <div class="row"><button id="ePrev" aria-label="Step back">◀</button><button id="ePlay">Play</button><button id="eNext" aria-label="Step forward">▶</button><button id="eRec">Record</button>
  <select id="snap" aria-label="Snap"><option value="1">1 beat</option><option value="0.5" selected>½ beat</option><option value="0.25">¼ beat</option></select>
  <button id="eUndo">Undo</button><button id="eTest">Test from here</button><button id="eSave">Save file</button><button id="eLoad">Open file</button><button id="eBack">Menu</button><input id="file" type="file" accept=".json" hidden></div></div>
 <div id="drop" hidden>Drop your song</div>
 <script>
-  document.documentElement.dataset.font = new URLSearchParams(location.search).get('font') || '1';
-  if (innerWidth > 860) document.getElementById('howBox').open = true;
+  document.documentElement.dataset.font = new URLSearchParams(location.search).get('font') || '2';
   window.addEventListener('DOMContentLoaded', function () { if (!document.createElement('canvas').getContext('webgl2')) { document.getElementById('info').textContent = 'This browser has 3D graphics turned off, so the game cannot start. Try Chrome, Edge or Firefox with hardware acceleration on.'; document.getElementById('playT').textContent = 'Unavailable'; } });
 </script>
-<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <script type="module" src="game.js"></script>
 </body></html>

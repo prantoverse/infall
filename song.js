@@ -1,4 +1,4 @@
-// Two original tracks, synthesised in the browser. Nothing is sampled.
+// Two original tracks. renderSong() is the synth that made songs/*.mp3; the game plays the files.
 export const SONGS = [
   { id: 'horizon', name: 'First Light', bpm: 124, bars: 32, chords: [[57, 60, 64], [53, 57, 60], [48, 55, 64], [55, 59, 62]], roots: [33, 29, 36, 31],
     hookA: [76, 0, 72, 74, 0, 76, 0, 79, 0, 76, 74, 0, 72, 0, 69, 0], hookB: [81, 0, 79, 76, 0, 79, 0, 81, 84, 0, 81, 0, 79, 76, 74, 0] },
