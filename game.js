@@ -7,7 +7,7 @@ import { makeWorld } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye, ZOOM } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
-const VERSION = '1230151423';
+const VERSION = '1230152707';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
@@ -269,9 +269,11 @@ function refresh() {
   document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine'; });
   document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('menu').classList.toggle('cam', camOn);
   $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
-  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? 'Drop in a music file and it becomes a level.' : `${trackName}, ${Math.round(60 / BEAT)} BPM`; $('mineD').textContent = live ? 'Not available for a live tab' : charts.mine.length ? `${charts.mine.length} cubes placed by you` : 'Your own chart for this song starts empty.';
-  const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('mineD').hidden = $('edit').hidden = diff !== 'mine'; $('edit').disabled = !ready || !!live;
-  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet.' : `${n} cubes. Songs you add stay on this device.`);
+  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live ? 3 : custom ? 2 : SONGS.findIndex((x) => x.id === track);
+  $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; $('dArt').setAttribute('href', `#art${idx}`); $('dName').textContent = live ? 'Browser tab' : trackName;
+  $('dSub').textContent = live ? 'Mapped live as it plays' : diff === 'mine' ? (n ? `${n} cubes placed by you` : 'Your chart is empty') : `${n} cubes, ${Math.round(60 / BEAT)} BPM`;
+  const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open the editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('edit').hidden = diff !== 'mine' || !n; $('edit').disabled = !ready || !!live;
+  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 2 seconds late on purpose.' : ''); $('info').hidden = !$('info').textContent;
 }
 document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; wantPreview = true; useOwn(+b.dataset.s).then(() => { if (song && !pv) preview(); }); }; }); $('sFile').onclick = () => $('song').click(); $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
 if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
