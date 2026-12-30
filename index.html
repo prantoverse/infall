@@ -46,6 +46,9 @@ p{margin:0;max-width:44ch}.dim{color:var(--dim);font-size:16px}b.s{color:var(--v
  <select id="snap" aria-label="Snap"><option value="1">1 beat</option><option value="0.5" selected>½ beat</option><option value="0.25">¼ beat</option></select>
  <button id="eUndo">Undo</button><button id="eTest">Test from here</button><button id="eSave">Save file</button><button id="eLoad">Open file</button><button id="eBack">Menu</button><input id="file" type="file" accept=".json" hidden></div></div>
 <div id="drop" hidden>Drop your song</div>
+<script>
+  window.addEventListener('DOMContentLoaded', function () { if (!document.createElement('canvas').getContext('webgl2')) { document.getElementById('info').textContent = 'This browser has 3D graphics turned off, so the game cannot start. Try Chrome, Edge or Firefox with hardware acceleration on.'; document.getElementById('play').textContent = 'Unavailable'; } });
+</script>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 <script type="module" src="game.js"></script>
 </body></html>
