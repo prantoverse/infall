@@ -99,7 +99,7 @@ function show(n, left) {
   const q = Math.min(1, Math.max(0, left / 0.75)), g = m.userData.g; g.material.opacity = left < 0 ? 0.9 : Math.pow(1 - q, 1.4) * 0.9; g.scale.setScalar(1 + q * 1.5);
 }
 function split(n, a) {
-  const p = shown.get(n)?.position.clone() || pos(n), tap = isTap(n), col = new THREE.Color(...(tap ? [1, 0.36, 0.06] : [0.02, 0.24, 1])); world.burst(p, col, tap ? 34 : 26, tap ? null : a); world.flare(p, tap, a);
+  const p = shown.get(n)?.position.clone() || pos(n), tap = isTap(n), col = new THREE.Color(...(tap ? [1, 0.3, 0.05] : [0.26, 0.12, 1])); world.burst(p, col, tap ? 34 : 26, tap ? null : a); world.flare(p, tap, a);
   for (const s of [1, -1]) { const g = world.half(tap, s); g.position.copy(p); g.rotation.z = a; g.scale.setScalar(0.94); scene.add(g); const nx = -Math.sin(a) * s, ny = Math.cos(a) * s, f = tap ? 2 : 3.6;
     bits.push({ g, v: new THREE.Vector3(nx * f + (tap ? 0 : Math.cos(a) * 2.4), ny * f + (tap ? 0 : Math.sin(a) * 2.4) + 0.6, tap ? -14 : 1), w: s * 5, t: 0 }); }
 }
@@ -232,7 +232,7 @@ tl.addEventListener('pointerdown', (e) => { tlDrag = true; tl.setPointerCapture(
 function drawTL() {
   const w = tl.clientWidth, h = tl.clientHeight; t2.setTransform(DPR, 0, 0, DPR, 0, 0); t2.clearRect(0, 0, w, h);
   for (let b = 0; b <= END; b += 4) { t2.fillStyle = b % 16 ? '#0a1a30' : '#1d4470'; t2.fillRect(b / END * w, 0, 1, h); }
-  for (const n of list()) { t2.fillStyle = isTap(n) ? '#ff9a52' : '#59b4ff'; t2.fillRect(n.b / END * w - 1, 8 + (3 - n.c) * (h - 16) / 4, 3, (h - 16) / 4 - 3); }
+  for (const n of list()) { t2.fillStyle = isTap(n) ? '#ffb13d' : '#8f7bff'; t2.fillRect(n.b / END * w - 1, 8 + (3 - n.c) * (h - 16) / 4, 3, (h - 16) / 4 - 3); }
   t2.fillStyle = '#fff'; t2.fillRect((now() - OFF) / BEAT / END * w - 1, 0, 3, h);
 }
 
@@ -244,7 +244,7 @@ function setMode(m) {
 function refresh() {
   document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine'; });
   document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('name').hidden = isOwn();
-  $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('how').innerHTML = camOn ? '<b class="s">Swing</b> through blue cubes along the arrow. <b class="t">Touch</b> amber cubes with your hand. Sit back so the camera sees your arms.' : '<b class="s">Slash</b> blue cubes along the arrow. <b class="t">Tap</b> amber cubes. Hit them as the outline closes.'; $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
+  $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('how').innerHTML = camOn ? '<b class="s">Swing</b> through violet cubes along the arrow. <b class="t">Touch</b> gold cubes with your hand. Sit back so the camera sees your arms.' : '<b class="s">Slash</b> violet cubes along the arrow. <b class="t">Tap</b> gold cubes. Hit them as the outline closes.'; $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
   const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? trackName : `${trackName}, ${Math.round(60 / BEAT)} BPM`;
   $('play').textContent = ready || working ? 'Play' : 'Loading'; $('play').disabled = !ready || (!live && !n); $('edit').disabled = !ready || !!live;
   $('info').textContent = busy || (live ? 'Start the song in that tab, then press Play. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet. Press "Chart it" to start.' : `${n} cubes. Songs you add stay on this device.`);
@@ -276,15 +276,15 @@ function tick(ts) {
   }
   lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > AHEAD) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
   for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; if (b.t > 0.9) { scene.remove(b.g); bits.splice(i, 1); } }
-  world.u.uStep.value = BEAT * SPEED; const near = [...shown.values()].sort((a, b) => b.position.z - a.position.z); world.frame(dt, ear.update(dt, playing), mode === 'menu' || mode === 'result' ? performance.now() / 1000 : beat, near); drawFx(dt); requestAnimationFrame(tick);
+  world.frame(dt, ear.update(dt, playing)); drawFx(dt); requestAnimationFrame(tick);
 }
 let lastT = 0; const ghosts = [];
 function drawFx(dt) {
   g2.clearRect(0, 0, W, H); const tn = performance.now(); g2.lineCap = 'round';
   g2.globalCompositeOperation = 'lighter';
   for (const f of fingers.values()) { while (f.trail.length && tn - f.trail[0].t > 150) f.trail.shift();
-    for (const [w, c] of [[34, '40,130,255,.10'], [17, '80,170,255,.28'], [5, '235,247,255,1']]) for (let i = 1; i < f.trail.length; i++) { const k = i / f.trail.length; g2.strokeStyle = `rgba(${c})`; g2.lineWidth = w * k; g2.beginPath(); g2.moveTo(f.trail[i - 1].x, f.trail[i - 1].y); g2.lineTo(f.trail[i].x, f.trail[i].y); g2.stroke(); } }
-  if (camOn) blade.forEach((b, i) => { if (!b) return; const c = i ? '255,150,70' : '80,170,255'; while (b.trail.length && tn - b.trail[0].t > 140) b.trail.shift();
+    for (const [w, c] of [[34, '110,80,255,.12'], [17, '140,120,255,.3'], [5, '235,247,255,1']]) for (let i = 1; i < f.trail.length; i++) { const k = i / f.trail.length; g2.strokeStyle = `rgba(${c})`; g2.lineWidth = w * k; g2.beginPath(); g2.moveTo(f.trail[i - 1].x, f.trail[i - 1].y); g2.lineTo(f.trail[i].x, f.trail[i].y); g2.stroke(); } }
+  if (camOn) blade.forEach((b, i) => { if (!b) return; const c = i ? '255,160,60' : '130,110,255'; while (b.trail.length && tn - b.trail[0].t > 140) b.trail.shift();
     if (b.trail.length > 1) { g2.fillStyle = `rgba(${c},.16)`; g2.beginPath(); g2.moveTo(b.x, b.y); b.trail.forEach((p) => g2.lineTo(p.x, p.y)); g2.fill(); }
     for (const [w, k] of [[30, `${c},.14`], [15, `${c},.4`], [5, '245,250,255,1']]) { g2.strokeStyle = `rgba(${k})`; g2.lineWidth = w; g2.beginPath(); g2.moveTo(b.x, b.y); g2.lineTo(b.tx, b.ty); g2.stroke(); } });
   g2.globalCompositeOperation = 'source-over';

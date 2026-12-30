@@ -6,7 +6,7 @@
 <style>
 @font-face{font-family:Saira;font-weight:500;src:url(fonts/saira-condensed-latin-500-normal.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Saira;font-weight:700;src:url(fonts/saira-condensed-latin-700-normal.woff2) format("woff2");font-display:swap}
-:root{--ice:#7cc4ff;--amber:#ff9a52;--text:#eaf4ff;--dim:#9db4cc;--line:#7cc4ff55}
+:root{--ice:#7cc4ff;--amber:#ffb13d;--violet:#a99bff;--text:#eaf4ff;--dim:#9db4cc;--line:#7cc4ff55}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:#010207;color:var(--text);font:500 17px/1.35 Saira,"Arial Narrow",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}#fx{pointer-events:none}
@@ -18,7 +18,7 @@ button.on{background:var(--ice);color:#021022;border-color:var(--ice)}button:dis
 #result{justify-content:center;gap:18px;background:#010207a6}
 h1{font-size:clamp(52px,11vw,112px);line-height:.9;margin:0;font-weight:700;letter-spacing:.12em;margin-right:-.12em}
 .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}.stack{display:grid;gap:12px;justify-items:center;width:100%}
-p{margin:0;max-width:44ch}.dim{color:var(--dim);font-size:16px}b.s{color:var(--ice)}b.t{color:var(--amber)}
+p{margin:0;max-width:44ch}.dim{color:var(--dim);font-size:16px}b.s{color:var(--violet)}b.t{color:var(--amber)}
 #name{max-width:min(90vw,44ch);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hud{position:fixed;top:max(14px,env(safe-area-inset-top));left:18px;right:18px;display:flex;justify-content:space-between;pointer-events:none;font-variant-numeric:tabular-nums;font-weight:700;font-size:34px;line-height:1}
 #hud small{display:block;font-size:15px;font-weight:500;color:var(--dim);margin-top:4px}#combo{text-align:right}

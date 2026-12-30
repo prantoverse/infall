@@ -1,6 +1,6 @@
 # INFALL (working title)
 
-A browser rhythm game. Cubes fly out of a black hole on the beat: **slash** the blue ones along the arrow, **tap** the amber ones. Works with touch, a mouse, or your hands on a webcam.
+A browser rhythm game. Cubes fly out of a black hole on the beat: **slash** the violet ones along the arrow, **tap** the gold ones. Works with touch, a mouse, or your hands on a webcam.
 
 - **Two original tracks**, synthesised in the browser
 - **Any song you like**: drop in a file and it is scanned and mapped in seconds, or share a browser tab and it is mapped live
