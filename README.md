@@ -13,6 +13,6 @@ Songs and camera video are processed on your device and never uploaded.
 No build step. Serve the folder with any static server (`python3 -m http.server`) and open it. The camera needs https or localhost.
 
 ## Built with
-three.js (MIT), MediaPipe Pose (Apache 2.0), Saira Condensed (OFL). The audio listener and accretion disk come from [AFTERIMAGE](https://github.com/prantoverse/AFTERIMAGE).
+three.js (MIT), MediaPipe Pose (Apache 2.0), and open-licensed fonts (OFL). The audio listener and accretion disk come from [AFTERIMAGE](https://github.com/prantoverse/AFTERIMAGE).
 
 Game design and art direction by Pranto. Code written with Claude.

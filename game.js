@@ -6,6 +6,7 @@ import { Listener } from './listen.js';
 import { makeWorld } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye, ZOOM } from './camera.js';
 
+const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
 const COLS = 4, ROWS = 3, GAP = 1.3;               // hit plane: 4 x 3 cells at z = 0
 const SPEED = 15, AHEAD = 2.1;                     // units per second, seconds visible
@@ -125,7 +126,10 @@ function begin(from = 0, back = 'menu') {
   run = { notes: notes.map((n) => ({ ...n })), score: 0, combo: 0, best: 0, perfect: 0, great: 0, good: 0, miss: 0, back, total: notes.length };
   setMode('play'); start(from, 1.6); hud();
 }
-function hud() { $('score').firstChild.data = run.score; $('combo').firstChild.data = run.combo; }
+function hud() { $('score').firstChild.data = run.score; $('combo').firstChild.data = run.combo;
+  const r = !run.combo && run.miss ? 'F' : rankOf(run.combo), el = $('rank'); if (el.dataset.r !== r) { const up = 'FCBAS'.indexOf(r) > 'FCBAS'.indexOf(el.dataset.r || 'C'); el.dataset.r = el.textContent = r; el.classList.remove('up'); if (up) { void el.offsetWidth; el.classList.add('up'); } } }
+// Rank follows the combo: F right after a miss, C from the next hit, B at 10, A at 25, S at 50. Short charts scale down so S is always reachable.
+function rankOf(c) { const k = live ? 1 : Math.min(1, run.total / 60); return c >= Math.max(3, 50 * k) ? 'S' : c >= Math.max(2, 25 * k) ? 'A' : c >= Math.max(1, 10 * k) ? 'B' : 'C'; }
 function pop(p, text, color) { const s = toScreen(p); pops.push({ x: s.x, y: s.y, text, color, t: 0 }); }
 function cut(n, a, dt, rightWay) {
   n.done = true; const e = Math.abs(dt);
@@ -136,8 +140,7 @@ function cut(n, a, dt, rightWay) {
 }
 function finish() {
   halt(); clearAll(); const r = run; if (r.back === 'edit') { setMode('edit'); return; }
-  const acc = r.total ? (r.perfect + r.great * 0.7 + r.good * 0.4) / r.total : 0;
-  $('rk').textContent = acc > 0.95 ? 'S' : acc > 0.85 ? 'A' : acc > 0.7 ? 'B' : acc > 0.5 ? 'C' : 'D';
+  $('rk').textContent = r.best ? rankOf(r.best) : 'F';
   $('rs').textContent = `${r.score} points. Best combo ${r.best}. ${r.perfect} perfect, ${r.great} great, ${r.good} good, ${r.miss} missed.`; setMode('result');
 }
 
@@ -243,11 +246,11 @@ function setMode(m) {
 }
 function refresh() {
   document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine'; });
-  document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('name').hidden = isOwn();
-  $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('how').innerHTML = camOn ? '<b class="s">Swing</b> through violet cubes along the arrow. <b class="t">Touch</b> gold cubes with your hand. Sit back so the camera sees your arms.' : '<b class="s">Slash</b> violet cubes along the arrow. <b class="t">Tap</b> gold cubes. Hit them as the outline closes.'; $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
-  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? trackName : `${trackName}, ${Math.round(60 / BEAT)} BPM`;
-  $('play').textContent = ready || working ? 'Play' : 'Loading'; $('play').disabled = !ready || (!live && !n); $('edit').disabled = !ready || !!live;
-  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Play. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet. Press "Chart it" to start.' : `${n} cubes. Songs you add stay on this device.`);
+  document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('menu').classList.toggle('cam', camOn);
+  $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
+  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? 'Drop in a music file and it becomes a level.' : `${trackName}, ${Math.round(60 / BEAT)} BPM`; $('mineD').textContent = live ? 'Not available for a live tab' : charts.mine.length ? `${charts.mine.length} cubes placed by you` : 'Nothing here yet. Build one below.';
+  $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : ready ? 'Play' : 'Loading'; $('play').disabled = !ready || (!live && !n); $('edit').disabled = !ready || !!live;
+  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Play. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet. Open the chart editor to start.' : `${n} cubes. Songs you add stay on this device.`);
 }
 document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => $('song').click(); $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
 if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
@@ -288,9 +291,9 @@ function drawFx(dt) {
     if (b.trail.length > 1) { g2.fillStyle = `rgba(${c},.16)`; g2.beginPath(); g2.moveTo(b.x, b.y); b.trail.forEach((p) => g2.lineTo(p.x, p.y)); g2.fill(); }
     for (const [w, k] of [[30, `${c},.14`], [15, `${c},.4`], [5, '245,250,255,1']]) { g2.strokeStyle = `rgba(${k})`; g2.lineWidth = w; g2.beginPath(); g2.moveTo(b.x, b.y); g2.lineTo(b.tx, b.ty); g2.stroke(); } });
   g2.globalCompositeOperation = 'source-over';
-  if (camOn && mode === 'play' && !eye.seen) { g2.textAlign = 'center'; g2.fillStyle = '#eaf4ff'; g2.font = '700 22px Saira,sans-serif'; g2.fillText('Step back so the camera sees your arms', W / 2, H - 40); }
+  if (camOn && mode === 'play' && !eye.seen) { g2.textAlign = 'center'; g2.fillStyle = '#eaf4ff'; g2.font = '700 22px ' + UIF; g2.fillText('Step back so the camera sees your arms', W / 2, H - 40); }
   g2.textAlign = 'center'; pops = pops.filter((p) => (p.t += dt) < 0.55);
-  for (const p of pops) { g2.globalAlpha = 1 - p.t / 0.55; g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px Saira,"Arial Narrow",sans-serif`; g2.fillStyle = p.color; g2.fillText(p.text, p.x, p.y - 34 - (reduce ? 0 : p.t * 40)); } g2.globalAlpha = 1;
+  for (const p of pops) { g2.globalAlpha = 1 - p.t / 0.55; g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px ${UIF}`; g2.fillStyle = p.color; g2.fillText(p.text, p.x, p.y - 34 - (reduce ? 0 : p.t * 40)); } g2.globalAlpha = 1;
 }
 window.__kk = { hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
 setMode('menu'); useOwn(0); requestAnimationFrame(tick);
