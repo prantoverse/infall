@@ -1,0 +1,57 @@
+// Two original tracks, synthesised in the browser. Nothing is sampled.
+export const SONGS = [
+  { id: 'horizon', name: 'First Light', bpm: 124, bars: 32, chords: [[57, 60, 64], [53, 57, 60], [48, 55, 64], [55, 59, 62]], roots: [33, 29, 36, 31],
+    hookA: [76, 0, 72, 74, 0, 76, 0, 79, 0, 76, 74, 0, 72, 0, 69, 0], hookB: [81, 0, 79, 76, 0, 79, 0, 81, 84, 0, 81, 0, 79, 76, 74, 0] },
+  { id: 'tidal', name: 'Tidal Lock', bpm: 146, bars: 40, broken: true, chords: [[50, 57, 65], [50, 58, 65], [48, 55, 63], [45, 57, 61]], roots: [38, 34, 36, 33],
+    hookA: [74, 0, 0, 77, 0, 0, 76, 0, 74, 0, 0, 69, 0, 0, 72, 0], hookB: [81, 0, 77, 0, 0, 82, 81, 0, 77, 0, 74, 0, 76, 0, 77, 73] },
+];
+/** Song sections, scaled to the song's length: intro, A, B, break, C, end. */
+export const sectionOf = (g, bar) => { const k = g.bars - 32; return bar < 4 ? 'intro' : bar < 12 + k / 2 ? 'A' : bar < 20 + k / 2 ? 'B' : bar < 24 + k / 2 ? 'break' : bar < g.bars - 1 ? 'C' : 'end'; };
+export const hookOf = (g, bar) => (['B', 'C'].includes(sectionOf(g, bar)) && bar % 4 !== 3 ? g.hookB : g.hookA);
+const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+export async function renderSong(g) {
+  const { bars: BARS, chords, roots } = g, B = 60 / g.bpm;
+  const len = BARS * 4 * B + 2.5, sr = 44100;
+  const c = new OfflineAudioContext(2, Math.ceil(len * sr), sr);
+  const out = c.createDynamicsCompressor(); out.threshold.value = -14; out.ratio.value = 5;
+  const vol = c.createGain(); vol.gain.value = 0.72; out.connect(vol).connect(c.destination);
+  const noise = c.createBuffer(1, sr, sr); { const d = noise.getChannelData(0); for (let i = 0; i < sr; i++) d[i] = Math.random() * 2 - 1; }
+  // echo for the plucks
+  const send = c.createGain(), dl = c.createDelay(1), fb = c.createGain(); dl.delayTime.value = B * 0.75; fb.gain.value = 0.36;
+  send.connect(dl); dl.connect(fb).connect(dl); const wet = c.createGain(); wet.gain.value = 0.35; dl.connect(wet).connect(out);
+  // large dark room
+  const ir = c.createBuffer(2, sr * 2.6, sr); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3.2); }
+  const room = c.createConvolver(); room.buffer = ir; const rw = c.createGain(); rw.gain.value = 0.3; room.connect(rw).connect(out); dl.connect(room); send.connect(room);
+
+  const env = (t, v, d) => { const e = c.createGain(); e.gain.setValueAtTime(0.0001, t); e.gain.exponentialRampToValueAtTime(v, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0001, t + d); return e; };
+  const osc = (type, f, t, d, v, dest, cut) => {
+    const o = c.createOscillator(); o.type = type; o.frequency.value = f; const g = env(t, v, d); let n = o;
+    if (cut) { const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 5; lp.frequency.setValueAtTime(cut, t); lp.frequency.exponentialRampToValueAtTime(cut * 0.25, t + d); o.connect(lp); n = lp; }
+    n.connect(g); (dest || [out]).forEach((x) => g.connect(x)); o.start(t); o.stop(t + d + 0.02); return o;
+  };
+  const hit = (t, d, v, type, f, q = 1) => { const s = c.createBufferSource(); s.buffer = noise; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = env(t, v, d); s.connect(fl).connect(g).connect(out); s.start(t, Math.random() * 0.5); s.stop(t + d + 0.02); };
+  const kick = (t) => { const o = osc('sine', 150, t, 0.3, 0.95); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(44, t + 0.11); };
+  const clap = (t) => { [0, 0.011, 0.024].forEach((k) => hit(t + k, 0.13, 0.32, 'bandpass', 1700, 0.9)); };
+  const tabla = (t, m, v) => { const o = osc('sine', hz(m), t, 0.2, v); o.frequency.setValueAtTime(hz(m) * 1.5, t); o.frequency.exponentialRampToValueAtTime(hz(m), t + 0.05); };
+
+  for (let bar = 0; bar < BARS; bar++) {
+    const t0 = bar * 4 * B, ch = chords[bar % 4], r = roots[bar % 4];
+    const sec = sectionOf(g, bar);
+    const s = B / 4;
+    if (sec !== 'break' && sec !== 'end') { if (g.broken) (bar % 2 ? [0, 3, 10] : [0, 10, 13]).forEach((i) => kick(t0 + i * s)); else for (let i = 0; i < 4; i++) kick(t0 + i * B); }
+    if (['A', 'B', 'C'].includes(sec)) { clap(t0 + B); clap(t0 + 3 * B); }
+    if (sec !== 'end') for (let i = 0; i < 16; i++) if (i % 4 === 2 || (sec !== 'intro' && sec !== 'break')) hit(t0 + i * s, 0.04, i % 4 === 2 ? 0.2 : 0.07, 'highpass', 8500);
+    if (sec === 'end') { kick(t0); clap(t0); ch.forEach((n) => osc('sawtooth', hz(n), t0, 2.2, 0.1, [out, send], 2400)); osc('triangle', hz(33), t0, 2, 0.5); continue; }
+    if (['A','B','C'].includes(sec) && bar % 4 === 0) { const o = osc('sine', 90, t0, 1.6, 0.5); o.frequency.setValueAtTime(90, t0); o.frequency.exponentialRampToValueAtTime(30, t0 + 1.4); }
+    // hand-drum pattern
+    [[0, 57, .32], [3, 64, .2], [6, 60, .26], [8, 57, .3], [10, 64, .2], [11, 64, .16], [14, 60, .24]].forEach(([i, m, v]) => { if (sec !== 'intro' || bar > 1) tabla(t0 + i * s, m, v); });
+    if (sec !== 'intro') if (g.broken) { for (const [i, d] of [[0, 1.4], [6, 0.9], [10, 1.4]]) for (const k of [0.994, 1.006]) osc('sawtooth', hz(r) * k, t0 + i * s, d * B, 0.2, null, sec === 'C' ? 900 : 420); } else for (let i = 0; i < 8; i++) if (sec !== 'break' || i % 4 === 0) osc('sawtooth', hz(r + (i % 2 ? 12 : 0)), t0 + (i + (sec === 'break' ? 0 : 0)) * B / 2, 0.24, 0.34, null, 480);
+    ch.forEach((n) => osc('sawtooth', hz(n) * 1.003, t0, 4 * B * 0.95, sec === 'break' ? 0.06 : 0.035, [out, room], 1100));
+    const h = hookOf(g, bar);
+    if (sec !== 'intro' || bar > 1) h.forEach((n, i) => { if (n) osc('triangle', hz(n), t0 + i * s, 0.3, sec === 'break' ? 0.16 : 0.24, [out, send]); });
+    if (sec === 'C') h.forEach((n, i) => { if (n) osc('square', hz(n - 12), t0 + i * s, 0.16, 0.05, [out, send], 3000); });
+    if (sectionOf(g, bar + 1) !== sec && bar > 4) for (let i = 8; i < 16; i++) hit(t0 + i * s, 0.09, 0.08 + i * 0.012, 'bandpass', 1200 + i * 130);
+  }
+  return c.startRendering();
+}

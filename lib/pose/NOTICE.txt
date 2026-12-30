@@ -1,0 +1,1 @@
+MediaPipe Pose 0.5.1675469404, Google, Apache License 2.0. https://www.npmjs.com/package/@mediapipe/pose

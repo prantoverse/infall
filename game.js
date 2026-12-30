@@ -1,0 +1,296 @@
+import * as THREE from 'three';
+import { renderSong, SONGS } from './song.js';
+import { makeMap, TAP } from './maps.js';
+import { analyse, mapFrom, Choreographer } from './automap.js';
+import { Listener } from './listen.js';
+import { makeWorld } from './world.js';
+import { startCamera, stopCamera, hands, cam as eye, ZOOM } from './camera.js';
+
+const $ = (id) => document.getElementById(id);
+const COLS = 4, ROWS = 3, GAP = 1.3;               // hit plane: 4 x 3 cells at z = 0
+const SPEED = 15, AHEAD = 2.1;                     // units per second, seconds visible
+const WIN = { perfect: 0.06, great: 0.115, good: 0.18 };
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DELAY = AHEAD + 0.25;                        // how far a shared tab is held back so cubes can fly
+
+// ---------------------------------------------------------------- songs and maps
+// Notes: { b: beat, c: column, r: row, d: direction }. Time in seconds = OFF + b * BEAT.
+let BEAT = 60 / SONGS[0].bpm, OFF = 0, END = SONGS[0].bars * 4, track = SONGS[0].id, trackName = SONGS[0].name;
+const charts = { easy: makeMap(SONGS[0], false), hard: makeMap(SONGS[0], true), mine: [] }, rendered = {};
+const isOwn = () => SONGS.some((g) => g.id === track);
+const T = (n) => OFF + n.b * BEAT;
+const readMine = () => { try { const a = JSON.parse(localStorage.getItem('infall:' + track)); return Array.isArray(a) ? a : []; } catch { return []; } };
+const save = () => { try { localStorage.setItem('infall:' + track, JSON.stringify(charts.mine)); } catch { /* storage blocked */ } };
+charts.mine = readMine();
+let diff = 'easy', mode = 'menu', busy = '';
+
+// ---------------------------------------------------------------- audio
+const AC = window.AudioContext || window.webkitAudioContext;
+const ac = new AC(); let song = null, src = null, startAt = 0, cursor = 0, playing = false;
+const ear = new Listener(ac);
+let lastOwn = 0;
+async function useOwn(i = lastOwn) {
+  const g = SONGS[i]; lastOwn = i; stopLive(true); track = g.id; trackName = g.name; BEAT = 60 / g.bpm; OFF = 0; END = g.bars * 4; song = rendered[g.id] || null;
+  charts.easy = makeMap(g, false); charts.hard = makeMap(g, true); charts.mine = readMine(); refresh(); if (song) return;
+  try { const b = (rendered[g.id] = await renderSong(g)); if (track === g.id) song = b; } catch { busy = 'That track failed to load. Try your own song.'; } refresh();
+}
+let job = 0;
+async function useFile(file) {
+  if (!file) return; const id = ++job; stopLive(); $('play').disabled = true; busy = 'Reading the song'; refresh();
+  try {
+    const buf = await ac.decodeAudioData(await file.arrayBuffer()); if (id !== job) return;
+    if (buf.duration > 900) throw new Error('long'); if (buf.duration < 8) throw new Error('short');
+    const a = await analyse(buf, (p) => { if (id === job) { busy = `Mapping the song, ${Math.round(p * 100)}%`; refresh(); } }); if (id !== job) return;
+    song = buf; track = `${file.name}|${Math.round(buf.duration)}`; trackName = file.name.replace(/\.[^.]+$/, ''); BEAT = 60 / a.bpm; OFF = a.offset; END = Math.floor((buf.duration - OFF) / BEAT);
+    charts.easy = mapFrom(a, false); charts.hard = mapFrom(a, true); charts.mine = readMine(); busy = ''; if (diff === 'mine' && !charts.mine.length) diff = 'easy'; refresh();
+  } catch (e) { if (id !== job) return; busy = e.message === 'long' ? 'That song is over 15 minutes. Try a shorter one.' : e.message === 'short' ? 'That clip is too short to map.' : 'This browser could not read that file. Try an MP3, WAV or M4A.'; refresh(); }
+}
+// Shared tab: we listen now, but play it DELAY seconds later, so every hit is known in advance.
+let live = null;
+async function useTab() {
+  try {
+    const opt = { video: true, audio: { suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, selfBrowserSurface: 'exclude' };
+    if (window.CaptureController) { const cc = new CaptureController(); opt.controller = cc; var keep = () => { try { cc.setFocusBehavior('no-focus-change'); } catch { /* window share */ } }; }
+    const st = await navigator.mediaDevices.getDisplayMedia(opt); keep?.(); const tr = st.getAudioTracks()[0];
+    if (!tr) { st.getTracks().forEach((x) => x.stop()); busy = 'No sound came through. Pick a tab and switch on "Also share tab audio".'; refresh(); return; }
+    job++; stopLive(); await ac.resume(); const node = ac.createMediaStreamSource(new MediaStream([tr])), delay = ac.createDelay(4); delay.delayTime.value = DELAY;
+    const scout = ac.createAnalyser(); scout.fftSize = 1024; scout.smoothingTimeConstant = 0; node.connect(scout); node.connect(delay); delay.connect(ear.analyser);
+    song = null; live = { st, node, delay, scout, freq: new Uint8Array(512), prev: new Float32Array(512), avg: 0, last: -9, ch: null }; tr.onended = () => { if (live?.st === st) { if (mode === 'play') finish(); stopLive(); refresh(); } };
+    track = 'tab'; trackName = 'Live from a browser tab'; BEAT = 0.5; OFF = 0; END = 1e9; if (diff === 'mine') diff = 'easy'; busy = tr.getSettings().suppressLocalAudioPlayback === false || !('suppressLocalAudioPlayback' in navigator.mediaDevices.getSupportedConstraints()) ? 'If you hear the song twice, this browser cannot mute the tab. Chrome on a computer works best.' : ''; refresh();
+  } catch (e) { busy = e.name === 'NotAllowedError' ? '' : 'Tab sharing did not start. Uploading a song works everywhere.'; refresh(); }
+}
+function stopLive(quiet) { if (!live) return; const l = live; live = null; l.st.getTracks().forEach((x) => x.stop()); l.node.disconnect(); l.delay.disconnect(); if (track === 'tab' && !quiet) useOwn(); }
+function scoutLive() {
+  const l = live; l.scout.getByteFrequencyData(l.freq); const hz = ac.sampleRate / 1024, kl = Math.ceil(170 / hz), top = Math.min(511, Math.ceil(9000 / hz)); let lo = 0, mi = 0, num = 0, den = 1e-6;
+  for (let i = 1; i < top; i++) { const v = l.freq[i] / 255, d = v - l.prev[i]; l.prev[i] = v; if (d > 0) { if (i <= kl) lo += d; else { mi += d; num += d * Math.log2(i); den += d; } } }
+  lo /= kl; mi /= top - kl; const e = lo * 0.6 + mi, t = ac.currentTime - startAt + DELAY - 0.02, hard = diff === 'hard';
+  if (e > l.avg * 1.7 + 0.012 && t - l.last > (hard ? 0.24 : 0.5)) { l.last = t; l.ch ||= new Choreographer(hard); const low = lo / (lo + mi + 1e-6); l.lm = l.lm === undefined ? low : l.lm + (low - l.lm) * 0.1;
+    for (const n of l.ch.next({ t, cen: num / den, tap: low > l.lm * 1.12, big: e > l.avg * 5 + 0.05 })) { run.notes.push({ ...n, b: t / BEAT }); run.total++; } }
+  l.avg += (e - l.avg) * 0.08; while (run.notes.length && run.notes[0].done) run.notes.shift();
+}
+const lat = () => ac.outputLatency || ac.baseLatency || 0;
+const now = () => (playing ? ac.currentTime - startAt - lat() : OFF + cursor * BEAT); // song time you hear, in seconds
+function start(fromBeat, lead = 0) {
+  halt(); ac.resume(); if (live) { startAt = ac.currentTime; playing = true; return; }
+  src = ac.createBufferSource(); src.buffer = song; src.connect(ear.analyser);
+  const t = ac.currentTime + 0.08 + lead, off = Math.max(0, OFF + fromBeat * BEAT); src.start(t, off); startAt = t - off; playing = true;
+}
+function halt() { if (src) { try { src.stop(); } catch { /* done */ } src.disconnect(); src = null; } playing = false; }
+const nb = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate); { const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+function chop(good) {
+  const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = nb;
+  f.type = 'bandpass'; f.Q.value = 1.4; f.frequency.setValueAtTime(good ? 4200 : 900, t); f.frequency.exponentialRampToValueAtTime(good ? 1200 : 300, t + 0.09);
+  g.gain.setValueAtTime(good ? 0.5 : 0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12); s.connect(f).connect(g).connect(ac.destination); s.start(t);
+}
+
+// ---------------------------------------------------------------- scene
+const world = makeWorld($('gl'), reduce), { scene, cam } = world; world.onQuality = () => resize();
+const fx = $('fx'), g2 = fx.getContext('2d'), tl = $('tl'), t2 = tl.getContext('2d'); let W = 1, H = 1, DPR = 1;
+const pos = (n) => new THREE.Vector3((n.c - (COLS - 1) / 2) * GAP, (n.r - (ROWS - 1) / 2) * GAP, 0);
+const isTap = (n) => n.d === TAP, ang = (n) => (isTap(n) ? 0 : (n.d * Math.PI) / 4);
+const shown = new Map(), bits = [];
+function drop(n) { const m = shown.get(n); if (m) { scene.remove(m, m.userData.g); m.userData.g.material.dispose(); shown.delete(n); } }
+function clearAll() { [...shown.keys()].forEach(drop); bits.splice(0).forEach((b) => scene.remove(b.g)); }
+function show(n, left) {
+  let m = shown.get(n);
+  if (!m) { m = world.cube(isTap(n)); m.rotation.z = ang(n); const g = world.guide(isTap(n)); g.position.copy(pos(n)); m.userData = { tap: isTap(n), g }; scene.add(m, g); shown.set(n, m); if (playing) world.wave(isTap(n)); }
+  const p = pos(n), k = Math.min(1, Math.max(0, (left - 0.8) / (AHEAD - 0.8))), e = k * k * (3 - 2 * k), z = -left * SPEED - e * 26, th = world.throat(z);
+  m.position.set(p.x * (1 - e), p.y * (1 - e) + th * e, z); m.scale.setScalar(0.96); m.rotation.y = reduce ? 0 : e * 2.6; m.rotation.x = 0;
+  const q = Math.min(1, Math.max(0, left / 0.75)), g = m.userData.g; g.material.opacity = left < 0 ? 0.9 : Math.pow(1 - q, 1.4) * 0.9; g.scale.setScalar(1 + q * 1.5);
+}
+function split(n, a) {
+  const p = shown.get(n)?.position.clone() || pos(n), tap = isTap(n), col = new THREE.Color(...(tap ? [1, 0.36, 0.06] : [0.02, 0.24, 1])); world.burst(p, col, tap ? 34 : 26, tap ? null : a); world.flare(p, tap, a);
+  for (const s of [1, -1]) { const g = world.half(tap, s); g.position.copy(p); g.rotation.z = a; g.scale.setScalar(0.94); scene.add(g); const nx = -Math.sin(a) * s, ny = Math.cos(a) * s, f = tap ? 2 : 3.6;
+    bits.push({ g, v: new THREE.Vector3(nx * f + (tap ? 0 : Math.cos(a) * 2.4), ny * f + (tap ? 0 : Math.sin(a) * 2.4) + 0.6, tap ? -14 : 1), w: s * 5, t: 0 }); }
+}
+function resize() {
+  W = innerWidth; H = innerHeight; DPR = Math.min(devicePixelRatio || 1, 2); 
+  fx.width = W * DPR; fx.height = H * DPR; g2.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const edH = mode === 'edit' ? $('ed').offsetHeight : 0, vh = H - edH;
+  const k = Math.tan((cam.fov * Math.PI) / 360);
+  const need = Math.max((ROWS * GAP + 1.9) / (2 * k * (vh / H)), (COLS * GAP + 0.7) / (2 * k * (W / H)));
+  world.layout(W, H, edH, need);
+  tl.width = tl.clientWidth * DPR; tl.height = tl.clientHeight * DPR;
+}
+addEventListener('resize', resize);
+const v3 = new THREE.Vector3();
+const toScreen = (p) => { v3.copy(p).project(cam); return { x: (v3.x + 1) / 2 * W, y: (1 - v3.y) / 2 * H }; };
+const cellPx = () => { const a = toScreen(new THREE.Vector3(0, 0, 0)), b = toScreen(new THREE.Vector3(GAP, 0, 0)); return b.x - a.x; };
+function cellAt(x, y) { let best = null, bd = 1e9; for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) { const s = toScreen(pos({ c, r })), d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = { c, r }; } } return bd < cellPx() * 1.1 ? best : null; }
+
+// ---------------------------------------------------------------- play
+let run = null, auto = false, pops = [];
+function begin(from = 0, back = 'menu') {
+  if (!song && !live) return; clearAll(); if (live) { live.ch = null; live.last = -9; } const notes = live ? [] : charts[diff].filter((n) => n.b >= from - 0.01);
+  run = { notes: notes.map((n) => ({ ...n })), score: 0, combo: 0, best: 0, perfect: 0, great: 0, good: 0, miss: 0, back, total: notes.length };
+  setMode('play'); start(from, from * BEAT + OFF > AHEAD ? 1 : 1.6); hud();
+}
+function hud() { $('score').firstChild.data = run.score; $('combo').firstChild.data = run.combo; }
+function pop(p, text, color) { const s = toScreen(p); pops.push({ x: s.x, y: s.y, text, color, t: 0 }); }
+function cut(n, a, dt, rightWay) {
+  n.done = true; const e = Math.abs(dt);
+  if (!rightWay) { run.combo = 0; run.miss++; chop(false); pop(pos(n), 'WRONG WAY', '#9db4cc'); drop(n); hud(); return; }
+  const k = e < WIN.perfect ? 'perfect' : e < WIN.great ? 'great' : 'good'; run[k]++; run.combo++; run.best = Math.max(run.best, run.combo);
+  run.score += { perfect: 100, great: 70, good: 40 }[k] + Math.min(run.combo, 50); chop(true); split(n, a); drop(n);
+  pop(pos(n), k.toUpperCase(), { perfect: '#ffffff', great: '#7cc4ff', good: '#9db4cc' }[k]); if (navigator.vibrate) navigator.vibrate(12); hud();
+}
+function finish() {
+  halt(); clearAll(); const r = run; if (r.back === 'edit') { setMode('edit'); return; }
+  const acc = r.total ? (r.perfect + r.great * 0.7 + r.good * 0.4) / r.total : 0;
+  $('rk').textContent = acc > 0.95 ? 'S' : acc > 0.85 ? 'A' : acc > 0.7 ? 'B' : acc > 0.5 ? 'C' : 'D';
+  $('rs').textContent = `${r.score} points. Best combo ${r.best}. ${r.perfect} perfect, ${r.great} great, ${r.good} good, ${r.miss} missed.`; setMode('result');
+}
+
+// ---------------------------------------------------------------- touch
+const fingers = new Map();
+const segDist = (a, b, p) => { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)) : 0; return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y); };
+const quant = (dx, dy) => (Math.round(Math.atan2(-dy, dx) / (Math.PI / 4)) + 8) % 8;
+function slice(a, b, byCam) {
+  const t = now() - (byCam ? LAG : 0), dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy); if (len < 3) return; const R = cellPx() * (byCam ? 0.72 : 0.52); let hitN = null;
+  for (const n of run.notes) { if (n.done || isTap(n)) continue; const dt = t - T(n); if (dt < -WIN.good) break; if (Math.abs(dt) > WIN.good) continue;
+    if (segDist(a, b, toScreen(pos(n))) < R) { hitN = [n, dt]; break; } }
+  if (!hitN) return; const [n, dt] = hitN, sa = Math.atan2(-dy, dx); let off = Math.abs(sa - ang(n)) % (2 * Math.PI); if (off > Math.PI) off = 2 * Math.PI - off;
+  cut(n, sa, dt, off < Math.PI * (byCam ? 0.46 : 0.36));
+}
+function tap(p) {
+  const t = now(), R = cellPx() * 0.72; let best = null, bd = 1e9;
+  for (const n of run.notes) { if (n.done || !isTap(n)) continue; const dt = t - T(n); if (dt < -WIN.good) break; if (dt > WIN.good) continue; const s = toScreen(pos(n)), d = Math.hypot(s.x - p.x, s.y - p.y); if (d < R && d + Math.abs(dt) * 200 < bd) { bd = d + Math.abs(dt) * 200; best = [n, dt]; } }
+  if (best) cut(best[0], 0, best[1], true);
+}
+const gl = $('gl');
+gl.addEventListener('pointerdown', (e) => { try { gl.setPointerCapture(e.pointerId); } catch { /* synthetic */ } fingers.set(e.pointerId, { x0: e.clientX, y0: e.clientY, ref: { x: e.clientX, y: e.clientY }, t0: now(), trail: [{ x: e.clientX, y: e.clientY, t: performance.now() }] }); if (mode === 'play' && !auto) tap({ x: e.clientX, y: e.clientY }); });
+gl.addEventListener('pointermove', (e) => {
+  const f = fingers.get(e.pointerId); if (!f) return;
+  for (const ev of (e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e])) {
+    const p = { x: ev.clientX, y: ev.clientY }; f.trail.push({ ...p, t: performance.now() });
+    // measure direction over a short stretch so finger jitter does not flip it
+    if (Math.hypot(p.x - f.ref.x, p.y - f.ref.y) > Math.max(10, cellPx() * 0.16)) { if (mode === 'play' && !auto) slice(f.ref, p); f.ref = p; }
+  }
+});
+function lift(e) {
+  const f = fingers.get(e.pointerId); if (!f) return; fingers.delete(e.pointerId); if (mode !== 'edit' || e.type === 'pointercancel') return;
+  const dx = e.clientX - f.x0, dy = e.clientY - f.y0, L = Math.hypot(dx, dy), swipe = L > cellPx() * 0.35;
+  const cell = cellAt((f.x0 + e.clientX) / 2, (f.y0 + e.clientY) / 2); if (!cell) return;
+  const snap = +$('snap').value, t1 = now(), raw = playing ? ((swipe && t1 - f.t0 < 0.35 ? (f.t0 + t1) / 2 : f.t0) - OFF) / BEAT : cursor;
+  if (playing && !recording) return;
+  const b = playing ? Math.round(raw / snap) * snap : cursor; place(b, cell, swipe ? quant(dx, dy) : TAP, !swipe && !playing);
+}
+gl.addEventListener('pointerup', lift); gl.addEventListener('pointercancel', lift);
+
+// ---------------------------------------------------------------- camera blades
+let camOn = false, camBusy = false; const LAG = 0.09, blade = [null, null]; // cameras see the past, so judging allows for it
+function handPx(h) { // same crop as the CSS: cover the screen, mirrored, enlarged by ZOOM
+  const v = $('me'), va = v.videoWidth / v.videoHeight || 4 / 3, k = Math.max(W / va, H) * ZOOM, x = W / 2 + (h.x - 0.5) * k * va, y = H / 2 + (h.y - 0.5) * k; return { x, y, dx: h.dx, dy: h.dy };
+}
+function onHands() {
+  hands.forEach((h, i) => {
+    if (!h) { blade[i] = null; return; } const p = handPx(h), L = cellPx() * 2.3, o = blade[i], now2 = performance.now();
+    const b = { x: p.x, y: p.y, tx: p.x + p.dx * L, ty: p.y + p.dy * L, trail: o?.trail || [], ref: o?.ref }; b.trail.push({ x: b.tx, y: b.ty, t: now2 });
+    const mid = { x: p.x + p.dx * L * 0.55, y: p.y + p.dy * L * 0.55 }; b.ref ||= mid;
+    if (mode === 'play' && !auto && run) {
+      if (Math.hypot(mid.x - b.ref.x, mid.y - b.ref.y) > cellPx() * 0.16) { slice(b.ref, mid, true); b.ref = mid; }
+      const t = now() - LAG; for (const n of run.notes) { if (n.done || !isTap(n)) continue; const dt = t - T(n); if (dt < -WIN.perfect) break; if (dt > WIN.good) continue; if (segDist(b, { x: b.tx, y: b.ty }, toScreen(pos(n))) < cellPx() * 0.6) { cut(n, 0, dt, true); break; } }
+    }
+    blade[i] = b;
+  });
+}
+async function setCam(v) {
+  if (camBusy) return; if (!v) { camOn = false; stopCamera($('me')); $('me').hidden = true; busy = ''; refresh(); return; }
+  camBusy = true; camOn = true; const was = busy; busy = 'Starting the camera and hand tracking'; refresh(); $('me').hidden = false; const ok = await startCamera($('me'), onHands); camBusy = false; camOn = ok; $('me').hidden = !ok; busy = ok ? (/^(Reading|Mapping)/.test(was) ? was : '') : eye.error; refresh();
+}
+$('cTouch').onclick = () => setCam(false); $('cCam').onclick = () => setCam(true); if (!navigator.mediaDevices?.getUserMedia) $('cCam').hidden = true;
+
+// ---------------------------------------------------------------- charting
+let recording = false; const undo = [];
+const list = () => charts.mine;
+function place(b, cell, d, toggle) {
+  if (b < 0 || b >= END) return; undo.push(JSON.stringify(list())); if (undo.length > 200) undo.shift();
+  const i = list().findIndex((n) => Math.abs(n.b - b) < 0.01 && n.c === cell.c && n.r === cell.r), old = i >= 0 ? list()[i] : null;
+  if (old) { list().splice(i, 1); drop(old); }
+  if (!(old && toggle)) { list().push({ b, c: cell.c, r: cell.r, d }); list().sort((x, y) => x.b - y.b); chop(true); }
+  save(); say();
+}
+const say = () => { $('msg').textContent = mode === 'edit' ? `Bar ${Math.floor(cursor / 4) + 1}, beat ${(cursor % 4 + 1).toFixed(2).replace(/\.?0+$/, '')} · ${list().length} cubes. ${recording ? 'Swipe and tap along to the song.' : 'Swipe places a slash, tap places a tap. Tap a cube to remove it.'}` : ''; };
+function seek(b) { cursor = Math.max(0, Math.min(END - 0.25, b)); say(); }
+function stopEd() { if (playing) { const s = +$('snap').value; cursor = Math.max(0, Math.min(END - 1, Math.round((now() - OFF) / BEAT / s) * s)); } halt(); recording = false; edBtns(); say(); }
+function edBtns() { $('ePlay').textContent = playing && !recording ? 'Pause' : 'Play'; $('eRec').textContent = recording ? 'Stop' : 'Record'; }
+$('ePlay').onclick = () => { if (playing) stopEd(); else { start(cursor); edBtns(); } };
+$('eRec').onclick = () => { if (playing) { stopEd(); } else { recording = true; start(cursor, 0.8); edBtns(); say(); } };
+const step = (k) => { stopEd(); seek(cursor + k * +$('snap').value); };
+$('ePrev').onclick = () => step(-1); $('eNext').onclick = () => step(1);
+$('eUndo').onclick = () => { const u = undo.pop(); if (u) { clearAll(); charts.mine = JSON.parse(u); save(); say(); } };
+$('eTest').onclick = () => { stopEd(); begin(Math.max(0, cursor), 'edit'); };
+$('eBack').onclick = () => { stopEd(); setMode('menu'); };
+$('eSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ song: trackName, bpm: 60 / BEAT, offset: OFF, notes: charts.mine }, null, 1)], { type: 'application/json' })); a.download = 'infall-chart.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+$('eLoad').onclick = () => $('file').click();
+$('file').onchange = async (e) => {
+  try { const j = JSON.parse(await e.target.files[0].text()); const ok = (a) => Array.isArray(a) ? a.filter((n) => [n.b, n.c, n.r, n.d].every(Number.isFinite) && n.b >= 0 && n.b < END && n.c >= 0 && n.c < COLS && n.r >= 0 && n.r < ROWS && n.d >= 0 && n.d <= TAP).sort((x, y) => x.b - y.b) : [];
+    clearAll(); undo.push(JSON.stringify(charts.mine)); charts.mine = ok(j.notes); save(); say(); } catch { $('msg').textContent = 'That file is not a chart.'; } e.target.value = '';
+};
+let tlDrag = false; const tlSeek = (e) => { const r = tl.getBoundingClientRect(), s = +$('snap').value; if (playing) stopEd(); seek(Math.round((e.clientX - r.left) / r.width * END / s) * s); };
+tl.addEventListener('pointerdown', (e) => { tlDrag = true; tl.setPointerCapture(e.pointerId); tlSeek(e); }); tl.addEventListener('pointermove', (e) => tlDrag && tlSeek(e)); tl.addEventListener('pointerup', () => { tlDrag = false; });
+function drawTL() {
+  const w = tl.clientWidth, h = tl.clientHeight; t2.setTransform(DPR, 0, 0, DPR, 0, 0); t2.clearRect(0, 0, w, h);
+  for (let b = 0; b <= END; b += 4) { t2.fillStyle = b % 16 ? '#0a1a30' : '#1d4470'; t2.fillRect(b / END * w, 0, 1, h); }
+  for (const n of list()) { t2.fillStyle = isTap(n) ? '#ff9a52' : '#59b4ff'; t2.fillRect(n.b / END * w - 1, 8 + (3 - n.c) * (h - 16) / 4, 3, (h - 16) / 4 - 3); }
+  t2.fillStyle = '#fff'; t2.fillRect((now() - OFF) / BEAT / END * w - 1, 0, 3, h);
+}
+
+// ---------------------------------------------------------------- screens
+function setMode(m) {
+  mode = m; $('menu').hidden = m !== 'menu'; $('result').hidden = m !== 'result'; $('ed').hidden = m !== 'edit'; $('hud').hidden = $('quit').hidden = m !== 'play'; $('bar').hidden = m !== 'play' || !!live; $('msg').hidden = m !== 'edit';
+  clearAll(); if (m === 'edit') edBtns(); refresh(); say(); resize();
+}
+function refresh() {
+  document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine'; });
+  document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('name').hidden = isOwn();
+  $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('how').innerHTML = camOn ? '<b class="s">Swing</b> through blue cubes along the arrow. <b class="t">Touch</b> amber cubes with your hand. Sit back so the camera sees your arms.' : '<b class="s">Slash</b> blue cubes along the arrow. <b class="t">Tap</b> amber cubes. Hit them as the outline closes.'; $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
+  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); $('name').textContent = live || isOwn() ? trackName : `${trackName}, ${Math.round(60 / BEAT)} BPM`;
+  $('play').textContent = ready || working ? 'Play' : 'Loading'; $('play').disabled = !ready || (!live && !n); $('edit').disabled = !ready || !!live;
+  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Play. The sound arrives about 2 seconds late on purpose.' : diff === 'mine' && !n ? 'Nothing charted for this song yet. Press "Chart it" to start.' : `${n} cubes. Songs you add stay on this device.`);
+}
+document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => $('song').click(); $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
+if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
+addEventListener('dragover', (e) => { e.preventDefault(); if (mode === 'menu') $('drop').hidden = false; }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').hidden = true; });
+addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; if (mode === 'menu') useFile([...e.dataTransfer.files].find((f) => /^(audio|video)\//.test(f.type) || /\.(mp3|wav|m4a|ogg|flac)$/i.test(f.name))); });
+document.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { diff = b.dataset.d; undo.length = 0; refresh(); }; });
+$('play').onclick = () => begin(0); $('again').onclick = () => begin(0); $('back').onclick = () => setMode('menu'); $('edit').onclick = () => { ac.resume(); diff = 'mine'; cursor = 0; setMode('edit'); };
+$('quit').onclick = () => { if (live) { finish(); return; } const b = run.back; halt(); setMode(b); };
+addEventListener('keydown', (e) => { if (mode !== 'edit' || e.target.tagName === 'SELECT') return; if (e.code === 'Space') { e.preventDefault(); $('ePlay').click(); } else if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) $('eUndo').click(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && playing && !live) { if (mode === 'play') $('quit').click(); else stopEd(); } });
+
+// ---------------------------------------------------------------- loop
+let last = performance.now();
+function tick(ts) {
+  const dt = Math.min(0.05, (ts - last) / 1000); last = ts; const t = now(), beat = (t - OFF) / BEAT; if (mode === 'play' && live) scoutLive();
+  if (mode === 'play' || mode === 'edit') {
+    const notes = mode === 'play' ? run.notes : list();
+    for (const n of notes) {
+      const left = T(n) - t; if (left > AHEAD) break;
+      if (!n.done && left > (mode === 'edit' ? -0.02 : -WIN.good - 0.02 - (camOn ? LAG : 0))) show(n, left); else drop(n);
+      if (mode === 'play' && !n.done) { if (auto && left <= 0) cut(n, ang(n), t - T(n), true); else if (left < -WIN.good - (camOn ? LAG : 0)) { n.done = true; run.miss++; run.combo = 0; pop(pos(n), 'MISS', '#6f88a3'); drop(n); hud(); } }
+    }
+    if (mode === 'edit' && playing && !recording) for (const n of notes) { const p = T(n); if (p > lastT && p <= t) chop(true); }
+    if (mode === 'play' && ((!live && t > Math.min(OFF + END * BEAT + 0.6, song.duration + 0.3)) || (run.back === 'edit' && run.notes.every((n) => n.done) && run.total))) finish();
+    if (mode === 'edit') { if (playing) { cursor = Math.min(END - 0.25, Math.max(0, beat)); if (beat >= END) stopEd(); say(); } drawTL(); }
+  }
+  lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > AHEAD) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
+  for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; if (b.t > 0.9) { scene.remove(b.g); bits.splice(i, 1); } }
+  world.u.uStep.value = BEAT * SPEED; const near = [...shown.values()].sort((a, b) => b.position.z - a.position.z); world.frame(dt, ear.update(dt, playing), mode === 'menu' || mode === 'result' ? performance.now() / 1000 : beat, near); drawFx(dt); requestAnimationFrame(tick);
+}
+let lastT = 0; const ghosts = [];
+function drawFx(dt) {
+  g2.clearRect(0, 0, W, H); const tn = performance.now(); g2.lineCap = 'round';
+  g2.globalCompositeOperation = 'lighter';
+  for (const f of fingers.values()) { while (f.trail.length && tn - f.trail[0].t > 150) f.trail.shift();
+    for (const [w, c] of [[34, '40,130,255,.10'], [17, '80,170,255,.28'], [5, '235,247,255,1']]) for (let i = 1; i < f.trail.length; i++) { const k = i / f.trail.length; g2.strokeStyle = `rgba(${c})`; g2.lineWidth = w * k; g2.beginPath(); g2.moveTo(f.trail[i - 1].x, f.trail[i - 1].y); g2.lineTo(f.trail[i].x, f.trail[i].y); g2.stroke(); } }
+  if (camOn) blade.forEach((b, i) => { if (!b) return; const c = i ? '255,150,70' : '80,170,255'; while (b.trail.length && tn - b.trail[0].t > 140) b.trail.shift();
+    if (b.trail.length > 1) { g2.fillStyle = `rgba(${c},.16)`; g2.beginPath(); g2.moveTo(b.x, b.y); b.trail.forEach((p) => g2.lineTo(p.x, p.y)); g2.fill(); }
+    for (const [w, k] of [[30, `${c},.14`], [15, `${c},.4`], [5, '245,250,255,1']]) { g2.strokeStyle = `rgba(${k})`; g2.lineWidth = w; g2.beginPath(); g2.moveTo(b.x, b.y); g2.lineTo(b.tx, b.ty); g2.stroke(); } });
+  g2.globalCompositeOperation = 'source-over';
+  if (camOn && mode === 'play' && !eye.seen) { g2.textAlign = 'center'; g2.fillStyle = '#eaf4ff'; g2.font = '700 22px Saira,sans-serif'; g2.fillText('Step back so the camera sees your arms', W / 2, H - 40); }
+  g2.textAlign = 'center'; pops = pops.filter((p) => (p.t += dt) < 0.55);
+  for (const p of pops) { g2.globalAlpha = 1 - p.t / 0.55; g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px Saira,"Arial Narrow",sans-serif`; g2.fillStyle = p.color; g2.fillText(p.text, p.x, p.y - 34 - (reduce ? 0 : p.t * 40)); } g2.globalAlpha = 1;
+}
+window.__kk = { hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
+setMode('menu'); useOwn(0); requestAnimationFrame(tick);
