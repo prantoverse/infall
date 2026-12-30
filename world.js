@@ -17,31 +17,37 @@ export function makeWorld(canvas, reduce) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
-  const u = { uT: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uKick: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uFlow: { value: 0 },
+  const api = {};
+  const specNow = new Float32Array(32), specTex = new THREE.DataTexture(new Uint8Array(32), 32, 1, THREE.RedFormat); specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.unpackAlignment = 1; specTex.needsUpdate = true;
+  const u = { uT: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uKick: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uFlow: { value: 0 }, uOpen: { value: 0 }, uRip: { value: 9 }, uC2: { value: new THREE.Vector3(3, 0, 0.2) }, uSpec: { value: specTex },
     uW: { value: Array.from({ length: 5 }, () => new THREE.Vector4(99, 0, 0, 0)) }, uPix: { value: 1 } };
 
   // --- black hole, bent starlight, vertical jet
   const hole = new THREE.Group(); scene.add(hole);
   const sky = new THREE.Mesh(new THREE.PlaneGeometry(520, 300), new THREE.ShaderMaterial({ uniforms: u, depthWrite: false, toneMapped: false,
     vertexShader: `varying vec2 vP; void main(){ vP=position.xy/${HOLE_R.toFixed(1)}; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: `varying vec2 vP; uniform float uT,uBass,uMid,uTreble,uKick; uniform vec3 uFlash; ${NOISE}
+    fragmentShader: `varying vec2 vP; uniform float uT,uBass,uMid,uTreble,uKick,uOpen,uRip; uniform vec3 uFlash,uC2; uniform sampler2D uSpec; ${NOISE}
+    float spec(float a){ return texture2D(uSpec,vec2((abs(a)/3.14159*30.+.5)/32.,.5)).r; }
     vec3 stars(vec2 p,float dens){ vec2 g=floor(p), f=fract(p)-.5; float h=hash(g); if(h>dens) return vec3(0.); vec2 o=(vec2(hash(g+3.1),hash(g+7.7))-.5)*.7; float d=length(f-o), s=hash(g+1.7);
       float tw=.55+.45*sin(uT*(1.+s*3.)+s*40.); return mix(vec3(.55,.75,1.),vec3(1.,.7,.45),step(.82,s))*smoothstep(.09*(.4+s),0.,d)*(.25+s*s*1.6)*tw*(1.+uTreble); }
-    void main(){ vec2 p=vP; float r=length(p), R=1.+.045*uBass+.03*uKick, a=atan(p.y,p.x);
-      vec2 q=p*(1.-1.05*R*R/max(r*r,.05));                       // light bends around the mass
+    void main(){ vec2 p=vP; float r=length(p), a=atan(p.y,p.x), sp=spec(atan(p.x,-p.y)), R=max(uOpen*(1.+.07*uBass+.05*uKick+.10*sp),.0001);
+      vec2 e=p-uC2.xy; float r2=length(e), R2=max(uC2.z*uOpen,.0001);
+      float rr=1.+uRip*8., wv=exp(-uRip*1.7)*exp(-pow((r-rr)*1.1,2.))*uOpen;
+      vec2 q=p*(1.-1.05*R*R/max(r*r,.05)-wv*.28)-e*R2*R2*1.05/max(r2*r2,.004);                       // light bends around the mass
       vec3 c=vec3(.0012,.0026,.007);
       c+=stars(q*5.,.2)+stars(q*11.+9.,.12)*.6;
       float neb=fbm(q*.55+vec2(uT*.01,0.)); c+=vec3(.004,.016,.05)*smoothstep(.45,.85,neb);
       float wob=(fbm(vec2(q.y*.45-uT*.12*sign(p.y),3.))-.5)*.7;
       float jet=exp(-pow((q.x+wob)/(.42+.12*abs(p.y)*.25+.25*uBass),2.));
-      float jf=fbm(vec2(q.x*2.6+3.,q.y*.7-uT*.35*sign(p.y))); jet*=.08+2.*jf*jf; c+=vec3(.008,.085,.25)*jet*(.35+1.*uBass)*smoothstep(7.5,.4,abs(p.y));
+      float jf=fbm(vec2(q.x*2.6+3.,q.y*.7-uT*.35*sign(p.y))); jet*=.08+2.*jf*jf; c+=vec3(.05,.16,.5)*wv*.16; c+=uOpen*vec3(.008,.085,.25)*jet*(.35+1.*uBass)*smoothstep(7.5,.4,abs(p.y));
       float sw=a+uT*.5+1.6/r; float st=fbm(vec2(r*13.,0.)+vec2(cos(sw),sin(sw))*1.6);
       float d=r-R; float glow=exp(-max(d,0.)*(5.6-1.8*uBass))+.10*exp(-max(d,0.)*1.5);
       vec3 ringC=mix(vec3(.015,.16,.8),vec3(.16,.55,1.),st);
       float side=.65+.55*sin(a-1.2+uT*.25);
-      c+=ringC*glow*(.05+1.25*st*st)*side*(.55+.9*uMid+1.3*uKick);
-      c+=vec3(.35,.72,1.)*exp(-pow((d-.03)*42.,2.))*(.75+1.5*uKick+.6*uTreble);     // photon ring
-      c+=uFlash*glow*(.35+st);
+      c+=ringC*glow*(.05+1.25*st*st)*side*(.5+.8*uMid+1.3*uKick+1.9*sp)*uOpen;
+      c+=vec3(.35,.72,1.)*exp(-pow((d-.03)*42.,2.))*(.7+1.5*uKick+.6*uTreble+1.6*sp)*uOpen;     // photon ring
+      c+=uFlash*glow*(.35+st)*uOpen;
+      float d2=r2-R2; c+=mix(vec3(.45,.12,1.),vec3(1.,.45,.2),.5+.5*sin(atan(e.y,e.x)+uT*1.7))*(exp(-pow(d2/(R2*.09),2.))*1.5+exp(-max(d2,0.)*(5./R2)*.32)*.35)*(.45+1.4*uMid+uKick)*step(.001,uC2.z*uOpen); c*=smoothstep(R2*.97,R2*1.03,r2);
       c*=smoothstep(R-.012,R+.02,r); gl_FragColor=vec4(c,1.); }` }));
   sky.renderOrder = -10; sky.position.z = -0.5; hole.add(sky);
   // AFTERIMAGE's Void accretion disk
@@ -49,8 +55,8 @@ export function makeWorld(canvas, reduce) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
     const disk = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
       vertexShader: `attribute float aSeed; uniform float uT,uBass,uKick,uPix; varying float vS; void main(){ vec3 p=position; float r=length(p.xz); float a=atan(p.z,p.x)+uT*.55/(.35+r*.65); p.xz=r*(1.+.05*uKick)*vec2(cos(a),sin(a)); p.y+=sin(uT*.6+aSeed*6.2831)*.02; vec4 mv=modelViewMatrix*vec4(p,1.); gl_PointSize=95.*uPix*(.5+aSeed)*(1.+uBass*.9)/max(-mv.z,1.); vS=aSeed; gl_Position=projectionMatrix*mv; }`,
-      fragmentShader: `uniform float uKick,uMid; uniform vec3 uFlash; varying float vS; void main(){ float a=smoothstep(.5,0.,length(gl_PointCoord-.5)); a*=a; gl_FragColor=vec4((mix(vec3(.05,.32,1.),vec3(1.,.55,.25),step(.86,vS))+uFlash)*a*(.28+.5*uMid+.7*uKick),1.); }` }));
-    disk.scale.setScalar(HOLE_R); disk.rotation.set(0.2, 0, 0.16); disk.frustumCulled = false; hole.add(disk); }
+      fragmentShader: `uniform float uKick,uMid,uOpen; uniform vec3 uFlash; varying float vS; void main(){ float a=smoothstep(.5,0.,length(gl_PointCoord-.5)); a*=a; gl_FragColor=vec4((mix(vec3(.05,.32,1.),vec3(1.,.55,.25),step(.86,vS))+uFlash)*a*(.28+.5*uMid+.7*uKick)*uOpen,1.); }` }));
+    api.disk = disk; disk.rotation.set(0.2, 0, 0.16); disk.frustumCulled = false; hole.add(disk); }
 
   // --- open space: dust streaming out of the hole and drifting rocks, both lit by each new cube's colour
   const LIT = `vec3 lit(float z,float w){ vec3 c=vec3(0.); for(int i=0;i<5;i++) c+=mix(vec3(.26,.14,1.),vec3(1.,.3,.05),uW[i].y)*exp(-pow((z-uW[i].x)*w,2.))*uW[i].z; return c; }`;
@@ -58,7 +64,7 @@ export function makeWorld(canvas, reduce) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aE', new THREE.BufferAttribute(e, 1));
     const m = new THREE.LineSegments(g, new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
       vertexShader: `attribute float aE; uniform float uFlow,uKick; varying float vZ,vE; void main(){ float k=fract(position.z+uFlow); float z=-72.+k*88.; vec3 p=vec3(position.xy*(.22+.78*smoothstep(-72.,-6.,z)),z-aE*(.35+2.6*uKick)); vZ=z; vE=1.-min(aE,1.); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-      fragmentShader: `varying float vZ,vE; uniform float uTreble; uniform vec4 uW[5]; ${LIT} void main(){ vec3 c=vec3(.10,.26,.6)*(.35+.6*uTreble)+lit(vZ,.12)*2.2; gl_FragColor=vec4(c*smoothstep(-70.,-45.,vZ)*(.25+.75*vE),1.); }` }));
+      fragmentShader: `varying float vZ,vE; uniform float uTreble,uOpen; uniform vec4 uW[5]; ${LIT} void main(){ vec3 c=vec3(.10,.26,.6)*(.35+.6*uTreble)+lit(vZ,.12)*2.2; gl_FragColor=vec4(c*smoothstep(-70.,-45.,vZ)*(.25+.75*vE)*(.12+.88*uOpen),1.); }` }));
     m.frustumCulled = false; scene.add(m); }
   { const N = 46, b = new THREE.IcosahedronGeometry(1, 1), q = b.attributes.position; // dent the ball into a rock; equal corners move together
     for (let i = 0; i < q.count; i++) { const x = q.getX(i), y = q.getY(i), z = q.getZ(i), k = 0.78 + 0.34 * Math.abs(Math.sin(x * 5.1 + y * 3.7 + z * 4.3)); q.setXYZ(i, x * k, y * k * 0.8, z * k); }
@@ -66,7 +72,7 @@ export function makeWorld(canvas, reduce) {
     for (let i = 0; i < N; i++) { const a = Math.random() * 6.283, r = 8 + Math.random() * 17; o.set([Math.cos(a) * r, Math.sin(a) * r, Math.random(), 0.16 + Math.pow(Math.random(), 3) * 1.5], i * 4); s[i] = Math.random() * 6.283; }
     g.setAttribute('aO', new THREE.InstancedBufferAttribute(o, 4)); g.setAttribute('aS', new THREE.InstancedBufferAttribute(s, 1));
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, toneMapped: false,
-      vertexShader: `attribute vec4 aO; attribute float aS; uniform float uFlow,uT; varying vec3 vW; void main(){ float a=uT*.25+aS*3.; vec3 p=position*aO.w; p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz; p.xy=mat2(cos(aS),-sin(aS),sin(aS),cos(aS))*p.xy; float z=-72.+fract(aO.z+uFlow*.35)*90.; p+=vec3(aO.xy*(.35+.65*smoothstep(-72.,-10.,z)),z); vW=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
+      vertexShader: `attribute vec4 aO; attribute float aS; uniform float uFlow,uT,uOpen; varying vec3 vW; void main(){ float a=uT*.25+aS*3.; vec3 p=position*aO.w*uOpen; p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz; p.xy=mat2(cos(aS),-sin(aS),sin(aS),cos(aS))*p.xy; float z=-72.+fract(aO.z+uFlow*.35)*90.; p+=vec3(aO.xy*(.35+.65*smoothstep(-72.,-10.,z)),z); vW=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
       fragmentShader: `varying vec3 vW; uniform float uKick,uBass; uniform vec4 uW[5]; ${LIT} void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); vec3 l=normalize(vec3(0.,0.,-75.)-vW); float d=max(dot(n,l),0.), side=max(dot(n,normalize(vec3(-vW.xy,0.))),0.);
         vec3 c=vec3(.004,.006,.012)+vec3(.05,.22,.6)*(d*1.1+side*.22)*(.5+.6*uBass+.8*uKick)+lit(vW.z,.1)*(.15+side*1.1); gl_FragColor=vec4(c*smoothstep(-72.,-50.,vW.z),1.); }` }));
     m.frustumCulled = false; scene.add(m); }
@@ -118,16 +124,16 @@ export function makeWorld(canvas, reduce) {
   function probe() {
     const tmp = new THREE.Group(), strip = (c, i, x, y, z, a, b) => { const m = new THREE.Mesh(UNIT, new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(i), side: THREE.DoubleSide })); m.scale.set(a, b, 1); m.position.set(x, y, z); m.lookAt(0, 0, 0); tmp.add(m); };
     strip(0xffffff, 7, -3, 8, 5, 8, 1.1); strip(0x4a7bff, 6, -9, 0, 3, 1, 9); strip(0xff5fae, 4, 9, -1, 3, 1, 9); strip(0x7fe6ff, 2.5, 0, -8, 4, 7, 0.8);
-    scene.add(tmp); const old = u.uKick.value; u.uKick.value = 0.8; u.uBass.value = 0.8; u.uMid.value = 0.8; const pm = new THREE.PMREMGenerator(renderer), rt = pm.fromScene(scene, 0.015, 0.1, 300); scene.environment = rt.texture; pm.dispose(); u.uKick.value = old; scene.remove(tmp); tmp.children.forEach((m) => m.material.dispose());
+    scene.add(tmp); const old = u.uKick.value, oo = u.uOpen.value; u.uOpen.value = 1; api.disk.scale.setScalar(HOLE_R); u.uKick.value = 0.8; u.uBass.value = 0.8; u.uMid.value = 0.8; const pm = new THREE.PMREMGenerator(renderer), rt = pm.fromScene(scene, 0.015, 0.1, 300); scene.environment = rt.texture; pm.dispose(); u.uKick.value = old; u.uOpen.value = oo; scene.remove(tmp); tmp.children.forEach((m) => m.material.dispose());
   }
 
   // --- post: bloom, ACES tone mapping, then lens finish
   const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }));
   composer.addPass(new RenderPass(scene, cam)); const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.3, 0.6); composer.addPass(bloom);
   // light shafts: march each pixel toward the hole and gather the bright ring; cubes in between cast real gaps
-  const small = Math.min(innerWidth, innerHeight) < 600, shafts = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uH: { value: new THREE.Vector2(0.5, 0.5) }, uP: { value: 0.5 }, uT: { value: 0 } }, defines: { N: small ? 14 : 30 }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uH; uniform float uP,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-    void main(){ vec4 b=texture2D(tDiffuse,v); vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.6)); s+=max(c-.12,0.)*k; k*=.965; p+=st; } gl_FragColor=vec4(b.rgb+s/float(N)*uP*vec3(.7,.85,1.15),1.); }` });
+  const small = Math.min(innerWidth, innerHeight) < 600, shafts = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uH: { value: new THREE.Vector2(0.5, 0.5) }, uP: { value: 0.5 }, uR: { value: new THREE.Vector2(1, 0.2) }, uT: { value: 0 } }, defines: { N: small ? 22 : 32 }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uH,uR; uniform float uP,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+    void main(){ vec4 b=texture2D(tDiffuse,v); vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.)); float d=length((p-uH)*vec2(uR.x,1.))/uR.y; s+=max(c-.2,0.)*k*smoothstep(.8,.95,d)*smoothstep(1.5,1.1,d); k*=.965; p+=st; } gl_FragColor=vec4(b.rgb+s/float(N)*uP*vec3(.45,.75,1.2),1.); }` });
   composer.addPass(shafts); composer.addPass(new OutputPass());
   const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uA: { value: 0 }, uS: { value: 0 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader: `uniform sampler2D tDiffuse; uniform float uA,uS; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -143,18 +149,24 @@ export function makeWorld(canvas, reduce) {
   }
   /** Point on the line from the camera to the hole at depth z: where cubes emerge. */
   const throat = (z) => { const s = (base0.z - z) / (base0.z - HOLE_Z); return base0.y + (center.y - base0.y) * s; };
+  const hq = new URLSearchParams(location.search).has('hq'); // ?hq keeps full quality, for recording
   let relayout = () => {};
-  function frame(dt, f) {
+  let open = 0, lastKick = 0;
+  function frame(dt, f, want, spec) {
+    open += (want - open) * (1 - Math.exp(-dt * (want > open ? 2.6 : 4))); if (Math.abs(want - open) < 0.002) open = want; const t = u.uT.value; u.uOpen.value = open; api.disk.scale.setScalar(Math.max(0.001, HOLE_R * open)); api.disk.visible = open > 0.01;
+    u.uRip.value += dt; if (!reduce && f.kick > 0.6 && f.kick > lastKick + 0.15 && u.uRip.value > 0.28) u.uRip.value = 0; lastKick = f.kick;
+    const wide = cam.aspect > 1, rx = wide ? 3.1 : 1.75, a2 = t * 0.32; u.uC2.value.set(Math.cos(a2) * rx, Math.sin(a2) * (wide ? 0.95 : 2.3) + 0.35, 0.17 + 0.05 * f.mid + 0.04 * f.kick);
+    for (let i = 0; i < 32; i++) { const s = spec[i], o = specNow[i]; specNow[i] = o + (s - o) * (1 - Math.exp(-dt * (s > o ? 24 : 7))); specTex.image.data[i] = Math.min(255, specNow[i] * 255); } specTex.needsUpdate = true;
     u.uT.value += dt; u.uFlow.value = (u.uFlow.value + dt * (0.1 + f.bass * 0.09)) % 1000; u.uBass.value = f.bass; u.uMid.value = f.mid; u.uTreble.value = f.treble; u.uKick.value = reduce ? f.kick * 0.25 : f.kick;
     for (const w of u.uW.value) { w.x += dt * 95; w.z *= Math.exp(-dt * 0.9); if (w.x > 20) w.z = 0; }
     flash.multiplyScalar(Math.exp(-dt * 6)); u.uFlash.value.copy(flash); flashLight.intensity *= Math.exp(-dt * 9);
     for (let i = 0; i < SN; i++) { if (sp.l[i] <= 0) continue; const j = i * 3; sp.l[i] -= dt * 1.7; const k = Math.max(0, sp.l[i]); sp.v[j + 1] -= 9 * dt; for (let q = 0; q < 3; q++) { sp.p[j + q] += sp.v[j + q] * dt; sp.c[j + q] = base[j + q] * k * k; } if (k <= 0) sp.p[j] = 999; }
     sg.attributes.position.needsUpdate = sg.attributes.color.needsUpdate = true;
-    for (let i = flares.length - 1; i >= 0; i--) { const m = flares[i], d = m.userData; d.t += dt / 0.28; const k = 1 - d.t; if (k <= 0) { scene.remove(m); m.material.dispose(); if (d.tap) m.geometry.dispose(); flares.splice(i, 1); continue; } m.material.opacity = k * k; if (d.tap) m.scale.setScalar(0.5 + (1 - k * k) * 1.5); else m.scale.set(2.2 + (1 - k) * 4, 0.09 * k, 1); }
+    for (let i = flares.length - 1; i >= 0; i--) { const m = flares[i], d = m.userData; d.t += dt / 0.2; const k = 1 - d.t; if (k <= 0) { scene.remove(m); m.material.dispose(); if (d.tap) m.geometry.dispose(); flares.splice(i, 1); continue; } m.material.opacity = k * k; if (d.tap) m.scale.setScalar(0.5 + (1 - k * k) * 1.5); else m.scale.set(2.2 + (1 - k) * 4, 0.09 * k, 1); }
     if (!reduce) { cam.position.set(Math.sin(u.uT.value * 0.31) * 0.05, base0.y + Math.sin(u.uT.value * 0.43) * 0.04, base0.z - f.kick * 0.07); cam.updateMatrixWorld(); }
-    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = 2.6 + 1.6 * f.bass + (reduce ? 0 : 2 * f.kick); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
+    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
     if (!probed) { probed = true; probe(); } composer.render(dt);
-    slow = dt > 0.024 ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && quality > 0.55) { quality -= 0.15; slow = 0; relayout(); } // keep weak phones smooth
+    slow = dt > 0.024 ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && quality > 0.55 && !hq) { quality -= 0.15; slow = 0; relayout(); } // keep weak phones smooth
   }
   return { scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
 }

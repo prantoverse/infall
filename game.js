@@ -123,7 +123,7 @@ let run = null, auto = false, pops = [];
 function begin(from = 0, back = 'menu') {
   if (!song && !live) return; clearAll(); if (live) { live.ch = null; live.last = -9; } const notes = live ? [] : charts[diff].filter((n) => n.b >= from - 0.01);
   run = { notes: notes.map((n) => ({ ...n })), score: 0, combo: 0, best: 0, perfect: 0, great: 0, good: 0, miss: 0, back, total: notes.length };
-  setMode('play'); start(from, from * BEAT + OFF > AHEAD ? 1 : 1.6); hud();
+  setMode('play'); start(from, 1.6); hud();
 }
 function hud() { $('score').firstChild.data = run.score; $('combo').firstChild.data = run.combo; }
 function pop(p, text, color) { const s = toScreen(p); pops.push({ x: s.x, y: s.y, text, color, t: 0 }); }
@@ -262,7 +262,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && pla
 // ---------------------------------------------------------------- loop
 let last = performance.now();
 function tick(ts) {
-  const dt = Math.min(0.05, (ts - last) / 1000); last = ts; const t = now(), beat = (t - OFF) / BEAT; if (mode === 'play' && live) scoutLive();
+  const dt = Math.min(0.2, (ts - last) / 1000); last = ts; const t = now(), beat = (t - OFF) / BEAT; if (mode === 'play' && live) scoutLive();
   if (mode === 'play' || mode === 'edit') {
     const notes = mode === 'play' ? run.notes : list();
     for (const n of notes) {
@@ -275,8 +275,8 @@ function tick(ts) {
     if (mode === 'edit') { if (playing) { cursor = Math.min(END - 0.25, Math.max(0, beat)); if (beat >= END) stopEd(); say(); } drawTL(); }
   }
   lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > AHEAD) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
-  for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; if (b.t > 0.9) { scene.remove(b.g); bits.splice(i, 1); } }
-  world.frame(dt, ear.update(dt, playing)); drawFx(dt); requestAnimationFrame(tick);
+  for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; b.g.scale.setScalar(0.94 * Math.max(0.02, 1 - Math.pow(b.t / 0.62, 3))); if (b.t > 0.62) { scene.remove(b.g); bits.splice(i, 1); } }
+  world.frame(dt, ear.update(dt, playing), mode === 'menu' ? 0 : mode === 'result' ? 0.45 : 1, ear.spec); drawFx(dt); requestAnimationFrame(tick);
 }
 let lastT = 0; const ghosts = [];
 function drawFx(dt) {
