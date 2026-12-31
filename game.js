@@ -1,32 +1,37 @@
 import * as THREE from 'three';
 import { SONGS } from './song.js';
-import { makeMap, TAP } from './maps.js';
+import { makeMap, starsOf, LEVELS, TAP } from './maps.js';
 import { analyse, mapFrom, Choreographer } from './automap.js';
 import { Listener } from './listen.js';
 import { makeWorld } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye, ZOOM } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
-const VERSION = '1230152707';
+const VERSION = '1231134007';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
 const COLS = 4, ROWS = 3, GAP = 1.3;               // hit plane: 4 x 3 cells at z = 0
-const SPEED = 15, AHEAD = 2.1;                     // units per second, seconds visible
-const WIN = { perfect: 0.06, great: 0.115, good: 0.18 };
+const lv = () => LEVELS[diff] || LEVELS.normal;    // speed, timing and leniency; your own charts play at Normal pace
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DELAY = AHEAD + 0.25;                        // how far a shared tab is held back so cubes can fly
+const DELAY = LEVELS.easy.ahead + 0.25;                        // how far a shared tab is held back so cubes can fly
 
 // ---------------------------------------------------------------- songs and maps
+let diff = 'easy', camOn = false;
 // Notes: { b: beat, c: column, r: row, d: direction }. Time in seconds = OFF + b * BEAT.
 let BEAT = 60 / SONGS[0].bpm, OFF = 0, END = SONGS[0].bars * 4, track = SONGS[0].id, trackName = SONGS[0].name;
-const charts = { easy: makeMap(SONGS[0], false), hard: makeMap(SONGS[0], true), mine: [] }, rendered = {};
+const charts = { mine: [] }, rendered = {};
+const mouseOnly = !matchMedia('(any-pointer: coarse)').matches;
+const build = (make) => { for (const k in LEVELS) charts[k] = make(LEVELS[k]); };
+/** One cursor cannot hit two cubes at once, so mouse play keeps only the first of each pair. */
+const playable = (d) => (mouseOnly && !camOn && d !== 'mine' ? charts[d].filter((n, i, a) => !i || n.b - a[i - 1].b > 0.01) : charts[d]);
+build((L) => makeMap(SONGS[0], L));
 const isOwn = () => SONGS.some((g) => g.id === track);
 const T = (n) => OFF + n.b * BEAT;
 const readMine = () => { try { const a = JSON.parse(localStorage.getItem('infall:' + track)); return Array.isArray(a) ? a : []; } catch { return []; } };
 const save = () => { try { localStorage.setItem('infall:' + track, JSON.stringify(charts.mine)); } catch { /* storage blocked */ } };
 charts.mine = readMine();
-let diff = 'easy', mode = 'menu', busy = '';
+let mode = 'menu', busy = '';
 
 // ---------------------------------------------------------------- audio
 const AC = window.AudioContext || window.webkitAudioContext;
@@ -43,16 +48,21 @@ function loadSong(g) {
 }
 function bar() { const m = /(\d+)%/.exec(busy), v = m ? m[1] / 100 : live || song ? 1 : got[track] || 0.03, el = $('load'); el.classList.toggle('done', v >= 1); el.setAttribute('aria-valuenow', Math.round(v * 100)); el.firstElementChild.style.transform = `scaleX(${v})`; }
 // A taste of the song when you pick it
-let pv = null, wantPreview = false;
-function hush() { if (!pv) return; const p = pv; pv = null; p.g.gain.setTargetAtTime(0, ac.currentTime, 0.08); p.s.stop(ac.currentTime + 0.5); setTimeout(() => p.g.disconnect(), 600); }
+let pv = null, pvT = 0, wantPreview = false;
+function hush() {
+  clearTimeout(pvT); document.body.classList.remove('pv'); if (!pv) return; const p = pv, t = ac.currentTime, v = p.g.gain.value; pv = null;
+  p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(v, t); p.g.gain.linearRampToValueAtTime(0, t + 0.12); p.s.stop(t + 0.15); setTimeout(() => p.g.disconnect(), 300);
+}
+/** The liveliest 32 beats, read from the busiest chart: that is the part you hear when picking a song. */
+function highlight() { const n = charts.insane; let best = 0, at = 0; for (let b = 0; b + 32 <= END; b += 16) { let c = 0; for (const x of n) if (x.b >= b && x.b < b + 32) c++; if (c > best) { best = c; at = b; } } return Math.max(0, OFF + at * BEAT); }
 function preview() {
-  hush(); if (!song || live || mode !== 'menu') return; ac.resume(); const s = ac.createBufferSource(), g = ac.createGain(), from = OFF + Math.floor((END * 0.38) / 16) * 16 * BEAT; s.buffer = song; s.loop = true; s.loopStart = from; s.loopEnd = Math.min(song.duration, from + 32 * BEAT);
-  g.gain.setValueAtTime(0, ac.currentTime); g.gain.linearRampToValueAtTime(0.55, ac.currentTime + 0.4); s.connect(g).connect(ear.analyser); s.start(0, from); pv = { s, g };
+  hush(); if (!song || live || mode !== 'menu' || document.hidden) return; const s = ac.createBufferSource(), g = ac.createGain(), from = highlight(), len = Math.min(16, song.duration - from), t = ac.currentTime + 0.03; s.buffer = song;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.7, t + 0.25); g.gain.setValueAtTime(0.7, t + len - 1.2); g.gain.linearRampToValueAtTime(0, t + len); s.connect(g).connect(ear.analyser); s.start(t, from, len); pv = { s, g }; document.body.classList.add('pv'); pvT = setTimeout(preview, len * 1000 + 350);
 }
 let lastOwn = 0;
 async function useOwn(i = lastOwn) {
   const g = SONGS[i]; lastOwn = i; stopLive(true); track = g.id; trackName = g.name; BEAT = 60 / g.bpm; OFF = 0; END = g.bars * 4; song = rendered[g.id] || null;
-  charts.easy = makeMap(g, false); charts.hard = makeMap(g, true); charts.mine = readMine(); refresh(); if (song) return;
+  build((L) => makeMap(g, L)); charts.mine = readMine(); refresh(); if (song) { if (wantPreview) preview(); return; }
   try { const b = await loadSong(g); if (track === g.id) { song = b; if (wantPreview) preview(); } } catch { if (track === g.id) busy = 'That track failed to load. Check your connection, or try your own song.'; } refresh();
 }
 let job = 0;
@@ -63,7 +73,7 @@ async function useFile(file) {
     if (buf.duration > 900) throw new Error('long'); if (buf.duration < 8) throw new Error('short');
     const a = await analyse(buf, (p) => { if (id === job) { busy = `Mapping the song, ${Math.round(p * 100)}%`; refresh(); } }); if (id !== job) return;
     song = buf; track = `${file.name}|${Math.round(buf.duration)}`; trackName = file.name.replace(/\.[^.]+$/, ''); BEAT = 60 / a.bpm; OFF = a.offset; END = Math.floor((buf.duration - OFF) / BEAT);
-    charts.easy = mapFrom(a, false); charts.hard = mapFrom(a, true); charts.mine = readMine(); busy = ''; if (diff === 'mine' && !charts.mine.length) diff = 'easy'; refresh(); preview();
+    build((L) => mapFrom(a, L)); charts.mine = readMine(); busy = ''; if (diff === 'mine' && !charts.mine.length) diff = 'easy'; refresh(); preview();
   } catch (e) { if (id !== job) return; busy = e.message === 'long' ? 'That song is over 15 minutes. Try a shorter one.' : e.message === 'short' ? 'That clip is too short to map.' : 'This browser could not read that file. Try an MP3, WAV or M4A.'; refresh(); }
 }
 // Shared tab: we listen now, but play it DELAY seconds later, so every hit is known in advance.
@@ -85,8 +95,8 @@ function stopLive(quiet) { if (!live) return; const l = live; live = null; l.st.
 function scoutLive() {
   const l = live; l.scout.getByteFrequencyData(l.freq); const hz = ac.sampleRate / 1024, kl = Math.ceil(170 / hz), top = Math.min(511, Math.ceil(9000 / hz)); let lo = 0, mi = 0, num = 0, den = 1e-6;
   for (let i = 1; i < top; i++) { const v = l.freq[i] / 255, d = v - l.prev[i]; l.prev[i] = v; if (d > 0) { if (i <= kl) lo += d; else { mi += d; num += d * Math.log2(i); den += d; } } }
-  lo /= kl; mi /= top - kl; const e = lo * 0.6 + mi, t = ac.currentTime - startAt + DELAY - 0.02, hard = diff === 'hard';
-  if (e > l.avg * 1.7 + 0.012 && t - l.last > (hard ? 0.24 : 0.5)) { l.last = t; l.ch ||= new Choreographer(hard); const low = lo / (lo + mi + 1e-6); l.lm = l.lm === undefined ? low : l.lm + (low - l.lm) * 0.1;
+  lo /= kl; mi /= top - kl; const e = lo * 0.6 + mi, t = ac.currentTime - startAt + DELAY - 0.02, L = lv();
+  if (e > l.avg * 1.7 + 0.012 && t - l.last > (L.gap < 0.4 ? 0.24 : L.gap)) { l.last = t; l.ch ||= new Choreographer(L); const low = lo / (lo + mi + 1e-6); l.lm = l.lm === undefined ? low : l.lm + (low - l.lm) * 0.1;
     for (const n of l.ch.next({ t, cen: num / den, tap: low > l.lm * 1.12, big: e > l.avg * 5 + 0.05 })) { run.notes.push({ ...n, b: t / BEAT }); run.total++; } }
   l.avg += (e - l.avg) * 0.08; while (run.notes.length && run.notes[0].done) run.notes.shift();
 }
@@ -116,9 +126,9 @@ function clearAll() { [...shown.keys()].forEach(drop); bits.splice(0).forEach((b
 function show(n, left) {
   let m = shown.get(n);
   if (!m) { m = world.cube(isTap(n)); m.rotation.z = ang(n); const g = world.guide(isTap(n)); g.position.copy(pos(n)); m.userData = { tap: isTap(n), g }; scene.add(m, g); shown.set(n, m); if (playing) world.wave(isTap(n)); }
-  const p = pos(n), k = Math.min(1, Math.max(0, (left - 0.8) / (AHEAD - 0.8))), e = k * k * (3 - 2 * k), z = -left * SPEED - e * 26, th = world.throat(z);
+  const L = lv(), p = pos(n), k = Math.min(1, Math.max(0, (left - L.settle) / (L.ahead - L.settle))), e = k * k * (3 - 2 * k), z = -left * L.speed - e * 26, th = world.throat(z);
   m.position.set(p.x * (1 - e), p.y * (1 - e) + th * e, z); m.scale.setScalar(0.96); m.rotation.y = reduce ? 0 : e * 2.6; m.rotation.x = 0;
-  const q = Math.min(1, Math.max(0, left / 0.75)), g = m.userData.g; g.material.opacity = left < 0 ? 0.9 : Math.pow(1 - q, 1.4) * 0.9; g.scale.setScalar(1 + q * 1.5);
+  const q = Math.min(1, Math.max(0, left / (L.settle * 0.6 + 0.27))), g = m.userData.g; g.material.opacity = left < 0 ? 0.9 : Math.pow(1 - q, 1.4) * 0.9; g.scale.setScalar(1 + q * 1.5);
 }
 function split(n, a) {
   const p = shown.get(n)?.position.clone() || pos(n), tap = isTap(n), col = new THREE.Color(...(tap ? [1, 0.3, 0.05] : [0.26, 0.12, 1])); world.burst(p, col, tap ? 34 : 26, tap ? null : a); world.flare(p, tap, a);
@@ -143,7 +153,7 @@ function cellAt(x, y) { let best = null, bd = 1e9; for (let c = 0; c < COLS; c++
 // ---------------------------------------------------------------- play
 let run = null, auto = false, pops = [];
 function begin(from = 0, back = 'menu') {
-  if (!song && !live) return; clearAll(); if (live) { live.ch = null; live.last = -9; } const notes = live ? [] : charts[diff].filter((n) => n.b >= from - 0.01);
+  if (!song && !live) return; clearAll(); if (live) { live.ch = null; live.last = -9; } const notes = live ? [] : playable(diff).filter((n) => n.b >= from - 0.01);
   run = { notes: notes.map((n) => ({ ...n })), score: 0, combo: 0, best: 0, perfect: 0, great: 0, good: 0, miss: 0, back, total: notes.length };
   setMode('play'); start(from, 1.6); hud();
 }
@@ -154,10 +164,10 @@ function rankOf(c) { const k = live ? 1 : Math.min(1, run.total / 60); return c 
 function pop(p, text, color) { const s = toScreen(p); pops.push({ x: s.x, y: s.y, text, color, t: 0 }); }
 function cut(n, a, dt, rightWay) {
   n.done = true; const e = Math.abs(dt);
-  if (!rightWay) { run.combo = 0; run.miss++; chop(false); pop(pos(n), 'WRONG WAY', '#9db4cc'); drop(n); hud(); return; }
-  const k = e < WIN.perfect ? 'perfect' : e < WIN.great ? 'great' : 'good'; run[k]++; run.combo++; run.best = Math.max(run.best, run.combo);
+  if (!rightWay) { run.combo = 0; run.miss++; chop(false); pop(pos(n), 'WRONG WAY', '#ffb0b8'); drop(n); hud(); return; }
+  const w = lv().win, k = e < w.perfect ? 'perfect' : e < w.great ? 'great' : 'good'; run[k]++; run.combo++; run.best = Math.max(run.best, run.combo);
   run.score += { perfect: 100, great: 70, good: 40 }[k] + Math.min(run.combo, 50); chop(true); split(n, a); drop(n);
-  pop(pos(n), k.toUpperCase(), { perfect: '#ffffff', great: '#7cc4ff', good: '#9db4cc' }[k]); if (navigator.vibrate) navigator.vibrate(12); hud();
+  pop(pos(n), k.toUpperCase(), { perfect: '#ffffff', great: '#ffd9a0', good: '#d9b8c8' }[k]); if (navigator.vibrate) navigator.vibrate(12); hud();
 }
 function finish() {
   halt(); clearAll(); const r = run; if (r.back === 'edit') { setMode('edit'); return; }
@@ -171,14 +181,14 @@ const segDist = (a, b, p) => { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx
 const quant = (dx, dy) => (Math.round(Math.atan2(-dy, dx) / (Math.PI / 4)) + 8) % 8;
 function slice(a, b, byCam) {
   const t = now() - (byCam ? LAG : 0), dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy); if (len < 3) return; const R = cellPx() * (byCam ? 0.72 : 0.52); let hitN = null;
-  for (const n of run.notes) { if (n.done || isTap(n)) continue; const dt = t - T(n); if (dt < -WIN.good) break; if (Math.abs(dt) > WIN.good) continue;
+  for (const n of run.notes) { if (n.done || isTap(n)) continue; const dt = t - T(n); if (dt < -lv().win.good) break; if (Math.abs(dt) > lv().win.good) continue;
     if (segDist(a, b, toScreen(pos(n))) < R) { hitN = [n, dt]; break; } }
   if (!hitN) return; const [n, dt] = hitN, sa = Math.atan2(-dy, dx); let off = Math.abs(sa - ang(n)) % (2 * Math.PI); if (off > Math.PI) off = 2 * Math.PI - off;
-  cut(n, sa, dt, off < Math.PI * (byCam ? 0.46 : 0.36));
+  cut(n, sa, dt, off < Math.PI * Math.max(lv().turn, byCam ? 0.46 : 0));
 }
 function tap(p) {
   const t = now(), R = cellPx() * 0.72; let best = null, bd = 1e9;
-  for (const n of run.notes) { if (n.done || !isTap(n)) continue; const dt = t - T(n); if (dt < -WIN.good) break; if (dt > WIN.good) continue; const s = toScreen(pos(n)), d = Math.hypot(s.x - p.x, s.y - p.y); if (d < R && d + Math.abs(dt) * 200 < bd) { bd = d + Math.abs(dt) * 200; best = [n, dt]; } }
+  for (const n of run.notes) { if (n.done || !isTap(n)) continue; const dt = t - T(n); if (dt < -lv().win.good) break; if (dt > lv().win.good) continue; const s = toScreen(pos(n)), d = Math.hypot(s.x - p.x, s.y - p.y); if (d < R && d + Math.abs(dt) * 200 < bd) { bd = d + Math.abs(dt) * 200; best = [n, dt]; } }
   if (best) cut(best[0], 0, best[1], true);
 }
 const gl = $('gl');
@@ -202,7 +212,7 @@ function lift(e) {
 gl.addEventListener('pointerup', lift); gl.addEventListener('pointercancel', lift);
 
 // ---------------------------------------------------------------- camera blades
-let camOn = false, camBusy = false; const LAG = 0.09, blade = [null, null]; // cameras see the past, so judging allows for it
+let camBusy = false; const LAG = 0.09, blade = [null, null]; // cameras see the past, so judging allows for it
 function handPx(h) { // same crop as the CSS: cover the screen, mirrored, enlarged by ZOOM
   const v = $('me'), va = v.videoWidth / v.videoHeight || 4 / 3, k = Math.max(W / va, H) * ZOOM, x = W / 2 + (h.x - 0.5) * k * va, y = H / 2 + (h.y - 0.5) * k; return { x, y, dx: h.dx, dy: h.dy };
 }
@@ -213,7 +223,7 @@ function onHands() {
     const mid = { x: p.x + p.dx * L * 0.55, y: p.y + p.dy * L * 0.55 }; b.ref ||= mid;
     if (mode === 'play' && !auto && run) {
       if (Math.hypot(mid.x - b.ref.x, mid.y - b.ref.y) > cellPx() * 0.16) { slice(b.ref, mid, true); b.ref = mid; }
-      const t = now() - LAG; for (const n of run.notes) { if (n.done || !isTap(n)) continue; const dt = t - T(n); if (dt < -WIN.perfect) break; if (dt > WIN.good) continue; if (segDist(b, { x: b.tx, y: b.ty }, toScreen(pos(n))) < cellPx() * 0.6) { cut(n, 0, dt, true); break; } }
+      const t = now() - LAG; for (const n of run.notes) { if (n.done || !isTap(n)) continue; const dt = t - T(n); if (dt < -lv().win.perfect) break; if (dt > lv().win.good) continue; if (segDist(b, { x: b.tx, y: b.ty }, toScreen(pos(n))) < cellPx() * 0.6) { cut(n, 0, dt, true); break; } }
     }
     blade[i] = b;
   });
@@ -263,30 +273,48 @@ function drawTL() {
 // ---------------------------------------------------------------- screens
 function setMode(m) {
   mode = m; $('menu').hidden = m !== 'menu'; $('result').hidden = m !== 'result'; $('ed').hidden = m !== 'edit'; $('hud').hidden = $('quit').hidden = m !== 'play'; $('bar').hidden = m !== 'play' || !!live; $('msg').hidden = m !== 'edit';
-  clearAll(); if (m === 'edit') edBtns(); refresh(); say(); resize();
+  clearAll(); if (m === 'edit') edBtns(); refresh(); say(); resize(); if (m === 'menu' && $('menu').dataset.p === 'play') { wantPreview = true; preview(); }
 }
+const starColor = (v) => (v < 2 ? '#8fe9ff' : v < 3 ? '#a4f5a0' : v < 4.2 ? '#ffe27a' : v < 5.5 ? '#ffb08a' : '#ffa3dc');
 function refresh() {
-  document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine'; });
+  document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine';
+    const v = live ? 0 : starsOf(playable(b.dataset.d), BEAT, LEVELS[b.dataset.d] || LEVELS.normal), el = b.querySelector('u'); el.textContent = v ? `★ ${v.toFixed(1)}` : live ? 'Live' : 'Empty'; el.style.color = v ? starColor(v) : ''; if (b.dataset.d === diff) { $('stars').style.setProperty('--v', Math.min(1, v / 7)); $('stars').hidden = !v; $('stars').setAttribute('aria-label', `${v.toFixed(1)} stars`); } });
   document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('menu').classList.toggle('cam', camOn);
   $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
-  const n = charts[diff].length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live ? 3 : custom ? 2 : SONGS.findIndex((x) => x.id === track);
-  $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; $('dArt').setAttribute('href', `#art${idx}`); $('dName').textContent = live ? 'Browser tab' : trackName;
+  const n = playable(diff).length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live ? 3 : custom ? 2 : SONGS.findIndex((x) => x.id === track); world.setMood(idx);
+  $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; { const a = `art/${['light', 'tidal', 'own', 'tab'][idx]}.jpg`; if ($('dArt').getAttribute('src') !== a) $('dArt').src = a; } $('dName').textContent = live ? 'Browser tab' : trackName;
   $('dSub').textContent = live ? 'Mapped live as it plays' : diff === 'mine' ? (n ? `${n} cubes placed by you` : 'Your chart is empty') : `${n} cubes, ${Math.round(60 / BEAT)} BPM`;
   const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open the editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('edit').hidden = diff !== 'mine' || !n; $('edit').disabled = !ready || !!live;
-  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 2 seconds late on purpose.' : ''); $('info').hidden = !$('info').textContent;
+  $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 3 seconds late on purpose.' : ''); $('info').hidden = !$('info').textContent;
 }
-document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; wantPreview = true; useOwn(+b.dataset.s).then(() => { if (song && !pv) preview(); }); }; }); $('sFile').onclick = () => $('song').click(); $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
+document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; wantPreview = true; ac.resume(); hush(); useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => { ac.resume(); $('song').click(); }; $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
 if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
 addEventListener('dragover', (e) => { e.preventDefault(); if (mode === 'menu') $('drop').hidden = false; }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').hidden = true; });
 addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; if (mode === 'menu') useFile([...e.dataTransfer.files].find((f) => /^(audio|video)\//.test(f.type) || /\.(mp3|wav|m4a|ogg|flac)$/i.test(f.name))); });
 document.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { diff = b.dataset.d; undo.length = 0; refresh(); }; });
-$('play').onclick = () => { if (diff === 'mine' && !charts.mine.length && !live) $('edit').click(); else begin(0); }; $('again').onclick = () => begin(0); $('back').onclick = () => { go('play'); setMode('menu'); };
-function go(p) { const chart = p === 'chart'; if (chart) { diff = 'mine'; p = 'play'; } else if (p === 'play' && diff === 'mine' && !charts.mine.length) diff = 'easy'; if (p !== 'play') { hush(); wantPreview = false; } $('menu').dataset.p = p; $('menu').scrollTop = 0; if (mode === 'menu') refresh(); }
-document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => go(b.dataset.go); });
+$('play').onclick = () => { if (diff === 'mine' && !charts.mine.length && !live) $('edit').click(); else sideways(() => begin(0)); }; $('again').onclick = () => begin(0); $('back').onclick = () => { go('play'); setMode('menu'); };
+// Full screen and sideways. Browsers only allow full screen from a tap, so it rides on the first one.
+const upright = matchMedia('(orientation: portrait)'), phone = matchMedia('(pointer: coarse) and (hover: none)'); let gateThen = null, uprightOk = false;
+async function full() {
+  const d = document.documentElement; if (!document.fullscreenElement && !document.webkitFullscreenElement) try { await (d.requestFullscreen ? d.requestFullscreen({ navigationUI: 'hide' }) : d.webkitRequestFullscreen?.()); } catch { /* not allowed here */ }
+  if (phone.matches) try { await screen.orientation.lock('landscape'); await new Promise((r) => setTimeout(r, 300)); } catch { /* iPhone: the player turns it */ }
+}
+function gate(then) { gateThen = then; $('gate').hidden = false; gateSay(); }
+function gateSay() { const up = upright.matches; $('gate').classList.toggle('ok', !up); $('gateT').textContent = up ? 'Rotate your phone' : 'Tap to fall in'; $('gateS').textContent = up ? 'INFALL is played sideways' : 'Sound on. It looks best full screen.'; }
+function pass() { const f = gateThen; gateThen = null; $('gate').hidden = true; resize(); f?.(); }
+upright.addEventListener('change', () => { if (gateThen) gateSay(); });
+$('gate').onclick = async (e) => { ac.resume(); if (e.target.id === 'gateNo') { uprightOk = true; pass(); return; } await full(); if (!upright.matches) pass(); };
+function sideways(then) { full(); if (phone.matches && upright.matches && !uprightOk) gate(then); else then(); }
+if (phone.matches) { gate(null); gateThen = () => {}; if (/iPhone/.test(navigator.userAgent) && !navigator.standalone) $('gateI').hidden = false; }
+let theme = 'dream'; try { theme = localStorage.getItem('infall-world') === 'space' ? 'space' : 'dream'; } catch { /* storage blocked */ }
+function setWorld(t) { theme = t; document.documentElement.dataset.w = t; world.setTheme(t); document.querySelectorAll('[data-w]').forEach((b) => { if (b.tagName === 'BUTTON') { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); } }); try { localStorage.setItem('infall-world', t); } catch { /* storage blocked */ } }
+document.querySelectorAll('button[data-w]').forEach((b) => { b.onclick = () => setWorld(b.dataset.w); }); setWorld(theme);
+function go(p) { const was = $('menu').dataset.p, chart = p === 'chart'; if (chart) { diff = 'mine'; p = 'play'; } else if (p === 'play' && diff === 'mine' && !charts.mine.length) diff = 'easy'; if (p !== 'play') { hush(); wantPreview = false; } $('menu').dataset.p = p; $('menu').scrollTop = 0; if (mode === 'menu') refresh(); if (p === 'play' && was !== 'play') { wantPreview = true; ac.resume(); preview(); } }
+document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { if (b.classList.contains('door')) full(); go(b.dataset.go); }; });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && mode === 'menu') go('home'); }); $('edit').onclick = () => { hush(); ac.resume(); diff = 'mine'; cursor = 0; setMode('edit'); };
 $('quit').onclick = () => { if (live) { finish(); return; } const b = run.back; halt(); setMode(b); };
 addEventListener('keydown', (e) => { if (mode !== 'edit' || e.target.tagName === 'SELECT') return; if (e.code === 'Space') { e.preventDefault(); $('ePlay').click(); } else if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) $('eUndo').click(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && playing && !live) { if (mode === 'play') $('quit').click(); else stopEd(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && playing && !live) { if (mode === 'play') $('quit').click(); else stopEd(); } else if (document.hidden) hush(); else if (wantPreview && mode === 'menu') preview(); });
 
 // ---------------------------------------------------------------- loop
 let last = performance.now();
@@ -295,15 +323,15 @@ function tick(ts) {
   if (mode === 'play' || mode === 'edit') {
     const notes = mode === 'play' ? run.notes : list();
     for (const n of notes) {
-      const left = T(n) - t; if (left > AHEAD) break;
-      if (!n.done && left > (mode === 'edit' ? -0.02 : -WIN.good - 0.02 - (camOn ? LAG : 0))) show(n, left); else drop(n);
-      if (mode === 'play' && !n.done) { if (auto && left <= 0) cut(n, ang(n), t - T(n), true); else if (left < -WIN.good - (camOn ? LAG : 0)) { n.done = true; run.miss++; run.combo = 0; pop(pos(n), 'MISS', '#6f88a3'); drop(n); hud(); } }
+      const left = T(n) - t; if (left > lv().ahead) break;
+      if (!n.done && left > (mode === 'edit' ? -0.02 : -lv().win.good - 0.02 - (camOn ? LAG : 0))) show(n, left); else drop(n);
+      if (mode === 'play' && !n.done) { if (auto && left <= 0) cut(n, ang(n), t - T(n), true); else if (left < -lv().win.good - (camOn ? LAG : 0)) { n.done = true; run.miss++; run.combo = 0; pop(pos(n), 'MISS', '#ff9aa8'); drop(n); hud(); } }
     }
     if (mode === 'edit' && playing && !recording) for (const n of notes) { const p = T(n); if (p > lastT && p <= t) chop(true); }
     if (mode === 'play' && ((!live && t > Math.min(OFF + END * BEAT + 0.6, song.duration + 0.3)) || (run.back === 'edit' && run.notes.every((n) => n.done) && run.total))) finish();
     if (mode === 'edit') { if (playing) { cursor = Math.min(END - 0.25, Math.max(0, beat)); if (beat >= END) stopEd(); say(); } drawTL(); }
   }
-  lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > AHEAD) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
+  lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > lv().ahead) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
   for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; b.g.scale.setScalar(0.94 * Math.max(0.02, 1 - Math.pow(b.t / 0.62, 3))); if (b.t > 0.62) { scene.remove(b.g); bits.splice(i, 1); } }
   world.frame(dt, ear.update(dt, playing || !!pv), mode === 'menu' ? 0 : mode === 'result' ? 0.45 : 1, ear.spec); drawFx(dt); requestAnimationFrame(tick);
 }

@@ -40,19 +40,19 @@ export async function analyse(buffer, progress = () => {}) {
 const FLOW = [[6, 2, 5, 1], [6, 2, 7, 3]];
 /** Shared choreography: hands take turns, each hand's cuts reverse, pitch sets height. */
 export class Choreographer {
-  constructor(hard) { this.hard = hard; this.hand = 0; this.n = [0, 0]; this.avg = 6; this.last = -9; this.k = 0; }
+  constructor(L) { this.L = L; this.hand = 0; this.n = [0, 0]; this.avg = 6; this.last = -9; this.k = 0; }
   next(h) {
     const out = [], quick = h.t - this.last < 0.3; this.last = h.t; this.k++; const up = h.cen - this.avg; this.avg += up * 0.12; const r = up > 0.22 ? 2 : up < -0.22 ? 0 : 1, H = this.hand; this.hand = 1 - H;
-    if (h.big && this.hard && !quick) return [{ c: 0, r: 1, d: TAP }, { c: 3, r: 1, d: TAP }];
+    if (h.big && this.L.dbl && !quick) return [{ c: 0, r: 1, d: TAP }, { c: 3, r: 1, d: TAP }];
     const outer = this.k % 4 < 2 ? 0 : 1, c = H ? 2 + outer : 1 - outer;
-    out.push(h.tap ? { c, r, d: TAP } : { c, r, d: FLOW[H][this.n[H]++ % 4] }); return out;
+    out.push(h.tap ? { c, r, d: TAP } : { c, r, d: FLOW[H][this.n[H]++ % this.L.flow] }); return out;
   }
 }
-export function mapFrom(a, hard) {
-  const beat = 60 / a.bpm, gap = hard ? 0.23 : 0.52, rated = a.hits.filter((h) => h.t > 2.2 && h.t < a.duration - 0.4).map((h) => {
+export function mapFrom(a, L) {
+  const beat = 60 / a.bpm, gap = L.gap < 0.4 ? 0.23 : L.gap, rated = a.hits.filter((h) => h.t > 2.2 && h.t < a.duration - 0.4).map((h) => {
     const b = (h.t - a.offset) / beat, q = Math.round(b * 4) / 4, off = Math.abs(b - q) * beat, on = off < 0.035; // snap when close, otherwise trust the ear
     return { ...h, t: on ? a.offset + q * beat : h.t, w: h.v * (on ? (q % 1 === 0 ? 1.7 : q % 0.5 === 0 ? 1.25 : 1) : 0.75) }; }).sort((x, y) => y.w - x.w);
   const keep = [], slot = new Map(); for (const h of rated) { const s = Math.floor(h.t / gap); let ok = true; for (let i = s - 1; i <= s + 1 && ok; i++) for (const o of slot.get(i) || []) if (Math.abs(o.t - h.t) < gap - 0.005) { ok = false; break; } if (ok) { keep.push(h); if (!slot.has(s)) slot.set(s, []); slot.get(s).push(h); } }
   const lows = keep.map((h) => h.low).sort((x, y) => x - y), lt = lows[Math.floor(lows.length * 0.68)] ?? 1; keep.forEach((h, i) => { h.tap = h.low >= lt; h.big = i < keep.length * 0.05; });
-  const ch = new Choreographer(hard), out = []; keep.sort((x, y) => x.t - y.t).forEach((h) => ch.next(h).forEach((n) => out.push({ ...n, b: (h.t - a.offset) / beat }))); return out;
+  const ch = new Choreographer(L), out = []; keep.sort((x, y) => x.t - y.t).forEach((h) => ch.next(h).forEach((n) => out.push({ ...n, b: (h.t - a.offset) / beat }))); return out;
 }
