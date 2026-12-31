@@ -11,6 +11,11 @@ export const LEVELS = {
   hard: { ahead: 2.3, speed: 12.5, settle: 1, win: { perfect: 0.065, great: 0.12, good: 0.2 }, turn: 0.38, gap: 0.47, dense: 0.47, dbl: true, flow: 4 },
   insane: { ahead: 2.1, speed: 15, settle: 0.8, win: { perfect: 0.06, great: 0.115, good: 0.18 }, turn: 0.36, gap: 0.3, dense: 0.2, dbl: true, flow: 4 },
 };
+/** One hand-made map becomes every difficulty: keep the notes that fit the level's pace. */
+export function thin(notes, L, beat) {
+  const out = []; let last = -9; for (let i = 0; i < notes.length;) { let j = i; while (j < notes.length && notes[j].b - notes[i].b < 0.01) j++;
+    if ((notes[i].b - last) * beat >= L.gap - 0.02 || L.gap < 0.4) { out.push(...(L.dbl ? notes.slice(i, j) : [notes[i]])); last = notes[i].b; } i = j; } return out;
+}
 /** Star rating, measured from the chart itself: busiest 4 seconds, average pace, two-at-once hits and how fast cubes arrive. */
 export function starsOf(notes, beat, L) {
   if (notes.length < 2) return 0; const t = notes.map((n) => n.b * beat), w = t.map((x, i) => (i && x - t[i - 1] < 0.02 ? 0.4 : 1)); let peak = 0, sum = 0, j = 0, all = 0;
@@ -27,7 +32,7 @@ export function makeMap(g, L) {
     const room = (g0, at = t) => { while (out.length && at - out[out.length - 1].b < g0) out.pop(); }; // clear space before a big hit
     if (sec === 'end') { room(L.gap / beat); both(t, TAP, TAP); continue; }
     if (sec === 'break' || sec === 'intro') { // breathe: taps that circle the hole, then one slash
-      const ring = [[1, 2], [2, 2], [3, 1], [2, 0], [1, 0], [0, 1]], cnt = L.gap < 0.4 ? 4 : 2, k = (bar * cnt) % 6;
+      const ring = [[1, 2], [2, 2], [3, 1], [2, 0], [1, 0], [0, 1]], cnt = L.gap < 0.4 ? 4 : 2, k = (bar * cnt) % 6; room(L.gap / beat);
       for (let i = 0; i < cnt; i++) { const [c, r] = ring[(k + i) % 6]; last = t + i * (4 / cnt); put(last, c, r, TAP); }
       if (L.dbl && sec === 'break' && sectionOf(g, bar + 1) !== sec) both(t + 3.5, 2, 2, 1); continue;
     }

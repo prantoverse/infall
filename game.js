@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { SONGS } from './song.js';
-import { makeMap, starsOf, LEVELS, TAP } from './maps.js';
+import { makeMap, starsOf, thin, LEVELS, TAP } from './maps.js';
 import { analyse, mapFrom, Choreographer } from './automap.js';
 import { Listener } from './listen.js';
 import { makeWorld } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye, ZOOM } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
-const VERSION = '1231134007';
+const VERSION = '1231141325';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
@@ -17,6 +17,8 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const DELAY = LEVELS.easy.ahead + 0.25;                        // how far a shared tab is held back so cubes can fly
 
 // ---------------------------------------------------------------- songs and maps
+document.getElementById('tracks').innerHTML = SONGS.map((g, i) => `<button class="song" data-s="${i}"><span class="cov"><img src="art/${g.art}.jpg" alt=""><em></em></span><span><b>${g.name}</b><i>${g.blurb}</i></span><u>${g.time}<i>${g.bpm} BPM</i></u></button>`).join('');
+const packs = {}; // songs that ship as a file: tempo, offset and charts once loaded
 let diff = 'easy', camOn = false;
 // Notes: { b: beat, c: column, r: row, d: direction }. Time in seconds = OFF + b * BEAT.
 let BEAT = 60 / SONGS[0].bpm, OFF = 0, END = SONGS[0].bars * 4, track = SONGS[0].id, trackName = SONGS[0].name;
@@ -47,6 +49,19 @@ function loadSong(g) {
   })().catch((e) => { delete jobs[g.id]; got[g.id] = 0; throw e; }));
 }
 function bar() { const m = /(\d+)%/.exec(busy), v = m ? m[1] / 100 : live || song ? 1 : got[track] || 0.03, el = $('load'); el.classList.toggle('done', v >= 1); el.setAttribute('aria-valuenow', Math.round(v * 100)); el.firstElementChild.style.transform = `scaleX(${v})`; }
+// The calm: a low, slow chord that breathes under the menu and stops for any music
+let pad = null;
+function calm(on) {
+  if (on && !pad && ac.state === 'running') { const g = ac.createGain(), f = ac.createBiquadFilter(), l = ac.createOscillator(), lg = ac.createGain(); f.type = 'lowpass'; f.frequency.value = 420; l.frequency.value = 0.06; lg.gain.value = 190; l.connect(lg).connect(f.frequency); l.start(); g.gain.value = 0; f.connect(g).connect(ac.destination);
+    for (const [hz, v] of [[55, 0.5], [82.41, 0.34], [110.3, 0.26], [164.6, 0.16], [220.7, 0.09], [277.4, 0.05]]) { const o = ac.createOscillator(), og = ac.createGain(); o.type = hz < 100 ? 'triangle' : 'sawtooth'; o.frequency.value = hz; og.gain.value = v; o.connect(og).connect(f); o.start(); } pad = g; }
+  if (pad) pad.gain.setTargetAtTime(on ? 0.16 : 0, ac.currentTime, on ? 1.4 : 0.15);
+}
+/** The chaos: a rising breath, then the floor drops out as the world opens. */
+function awaken(len) {
+  world.awaken(); const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), o = ac.createOscillator(), og = ac.createGain(); s.buffer = nb; s.loop = true; f.type = 'bandpass'; f.Q.value = 2.2; f.frequency.setValueAtTime(180, t); f.frequency.exponentialRampToValueAtTime(3800, t + len);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + len * 0.94); g.gain.linearRampToValueAtTime(0, t + len); s.connect(f).connect(g).connect(ac.destination); s.start(t); s.stop(t + len);
+  o.frequency.setValueAtTime(95, t + len); o.frequency.exponentialRampToValueAtTime(28, t + len + 0.9); og.gain.setValueAtTime(0, t); og.gain.setValueAtTime(0.7, t + len); og.gain.exponentialRampToValueAtTime(0.001, t + len + 1.1); o.connect(og).connect(ac.destination); o.start(t + len); o.stop(t + len + 1.2);
+}
 // A taste of the song when you pick it
 let pv = null, pvT = 0, wantPreview = false;
 function hush() {
@@ -61,9 +76,18 @@ function preview() {
 }
 let lastOwn = 0;
 async function useOwn(i = lastOwn) {
-  const g = SONGS[i]; lastOwn = i; stopLive(true); track = g.id; trackName = g.name; BEAT = 60 / g.bpm; OFF = 0; END = g.bars * 4; song = rendered[g.id] || null;
-  build((L) => makeMap(g, L)); charts.mine = readMine(); refresh(); if (song) { if (wantPreview) preview(); return; }
-  try { const b = await loadSong(g); if (track === g.id) { song = b; if (wantPreview) preview(); } } catch { if (track === g.id) busy = 'That track failed to load. Check your connection, or try your own song.'; } refresh();
+  const g = SONGS[i]; lastOwn = i; stopLive(true); track = g.id; trackName = g.name; song = rendered[g.id] || null; const use = (p) => { BEAT = 60 / p.bpm; OFF = p.off; END = p.end; Object.assign(charts, p.charts); };
+  if (g.hookA) { BEAT = 60 / g.bpm; OFF = 0; END = g.bars * 4; build((L) => makeMap(g, L)); } else if (packs[g.id]) use(packs[g.id]); else { BEAT = 60 / g.bpm; OFF = 0; END = 64; build(() => []); song = null; }
+  charts.mine = readMine(); refresh(); if (song) { if (wantPreview) preview(); return; }
+  try {
+    const b = await loadSong(g); if (!g.hookA && !packs[g.id]) packs[g.id] = await pack(g, b);
+    if (track === g.id) { if (packs[g.id]) use(packs[g.id]); song = b; if (wantPreview) preview(); }
+  } catch { if (track === g.id) busy = 'That track failed to load. Check your connection, or try your own song.'; } refresh();
+}
+/** A shipped song: its hand-made map if it has one, otherwise mapped by ear. */
+async function pack(g, buf) {
+  const levels = {}; if (g.chart) { const r = await fetch(`songs/${g.id}.json`); if (!r.ok) throw new Error(r.status); const j = await r.json(), notes = [...j.notes].sort((x, y) => x.b - y.b), beat = 60 / j.bpm, off = j.offset || 0; for (const k in LEVELS) levels[k] = thin(notes, LEVELS[k], beat); return { bpm: j.bpm, off, end: Math.floor((buf.duration - off) / beat), charts: levels }; }
+  const a = await analyse(buf); for (const k in LEVELS) levels[k] = mapFrom(a, LEVELS[k]); return { bpm: a.bpm, off: a.offset, end: Math.floor((buf.duration - a.offset) / (60 / a.bpm)), charts: levels };
 }
 let job = 0;
 async function useFile(file) {
@@ -132,7 +156,7 @@ function show(n, left) {
 }
 function split(n, a) {
   const p = shown.get(n)?.position.clone() || pos(n), tap = isTap(n), col = new THREE.Color(...(tap ? [1, 0.3, 0.05] : [0.26, 0.12, 1])); world.burst(p, col, tap ? 34 : 26, tap ? null : a); world.flare(p, tap, a);
-  for (const s of [1, -1]) { const g = world.half(tap, s); g.position.copy(p); g.rotation.z = a; g.scale.setScalar(0.94); scene.add(g); const nx = -Math.sin(a) * s, ny = Math.cos(a) * s, f = tap ? 2 : 3.6;
+  for (const s of [1, -1]) { const g = world.half(tap, s); g.position.copy(p); g.rotation.z = a; g.scale.setScalar(0.94); scene.add(g); const nx = -Math.sin(a) * s, ny = Math.cos(a) * s, f = tap ? 5.5 : 7.5;
     bits.push({ g, v: new THREE.Vector3(nx * f + (tap ? 0 : Math.cos(a) * 2.4), ny * f + (tap ? 0 : Math.sin(a) * 2.4) + 0.6, tap ? -14 : 1), w: s * 5, t: 0 }); }
 }
 function resize() {
@@ -155,16 +179,16 @@ let run = null, auto = false, pops = [];
 function begin(from = 0, back = 'menu') {
   if (!song && !live) return; clearAll(); if (live) { live.ch = null; live.last = -9; } const notes = live ? [] : playable(diff).filter((n) => n.b >= from - 0.01);
   run = { notes: notes.map((n) => ({ ...n })), score: 0, combo: 0, best: 0, perfect: 0, great: 0, good: 0, miss: 0, back, total: notes.length };
-  setMode('play'); start(from, 1.6); hud();
+  setMode('play'); const fresh = !live && !from && back === 'menu'; world.glory(0); start(from, fresh ? 2.2 : 1.6); if (fresh) awaken(2.1); hud();
 }
 function hud() { $('score').firstChild.data = run.score; $('combo').firstChild.data = run.combo;
-  const r = !run.combo && run.miss ? 'F' : rankOf(run.combo), el = $('rank'); if (el.dataset.r !== r) { const up = 'FCBAS'.indexOf(r) > 'FCBAS'.indexOf(el.dataset.r || 'C'); el.dataset.r = el.textContent = r; el.classList.remove('up'); if (up) { void el.offsetWidth; el.classList.add('up'); } } }
+  const r = !run.combo && run.miss ? 'F' : rankOf(run.combo), el = $('rank'); if (el.dataset.r !== r) { const up = 'FCBAS'.indexOf(r) > 'FCBAS'.indexOf(el.dataset.r || 'C'); el.dataset.r = el.textContent = r; world.glory(r === 'S' ? 1 : r === 'A' ? 0.4 : 0); el.classList.remove('up'); if (up) { void el.offsetWidth; el.classList.add('up'); } } }
 // Rank follows the combo: F right after a miss, C from the next hit, B at 10, A at 25, S at 50. Short charts scale down so S is always reachable.
 function rankOf(c) { const k = live ? 1 : Math.min(1, run.total / 60); return c >= Math.max(3, 50 * k) ? 'S' : c >= Math.max(2, 25 * k) ? 'A' : c >= Math.max(1, 10 * k) ? 'B' : 'C'; }
 function pop(p, text, color) { const s = toScreen(p); pops.push({ x: s.x, y: s.y, text, color, t: 0 }); }
 function cut(n, a, dt, rightWay) {
   n.done = true; const e = Math.abs(dt);
-  if (!rightWay) { run.combo = 0; run.miss++; chop(false); pop(pos(n), 'WRONG WAY', '#ffb0b8'); drop(n); hud(); return; }
+  if (!rightWay) { run.combo = 0; run.miss++; world.miss(); chop(false); pop(pos(n), 'WRONG WAY', '#ffb0b8'); drop(n); hud(); return; }
   const w = lv().win, k = e < w.perfect ? 'perfect' : e < w.great ? 'great' : 'good'; run[k]++; run.combo++; run.best = Math.max(run.best, run.combo);
   run.score += { perfect: 100, great: 70, good: 40 }[k] + Math.min(run.combo, 50); chop(true); split(n, a); drop(n);
   pop(pos(n), k.toUpperCase(), { perfect: '#ffffff', great: '#ffd9a0', good: '#d9b8c8' }[k]); if (navigator.vibrate) navigator.vibrate(12); hud();
@@ -281,9 +305,9 @@ function refresh() {
     const v = live ? 0 : starsOf(playable(b.dataset.d), BEAT, LEVELS[b.dataset.d] || LEVELS.normal), el = b.querySelector('u'); el.textContent = v ? `★ ${v.toFixed(1)}` : live ? 'Live' : 'Empty'; el.style.color = v ? starColor(v) : ''; if (b.dataset.d === diff) { $('stars').style.setProperty('--v', Math.min(1, v / 7)); $('stars').hidden = !v; $('stars').setAttribute('aria-label', `${v.toFixed(1)} stars`); } });
   document.querySelectorAll('[data-s]').forEach((b) => b.classList.toggle('on', track === SONGS[b.dataset.s].id)); $('menu').classList.toggle('cam', camOn);
   $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
-  const n = playable(diff).length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live ? 3 : custom ? 2 : SONGS.findIndex((x) => x.id === track); world.setMood(idx);
-  $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; { const a = `art/${['light', 'tidal', 'own', 'tab'][idx]}.jpg`; if ($('dArt').getAttribute('src') !== a) $('dArt').src = a; } $('dName').textContent = live ? 'Browser tab' : trackName;
-  $('dSub').textContent = live ? 'Mapped live as it plays' : diff === 'mine' ? (n ? `${n} cubes placed by you` : 'Your chart is empty') : `${n} cubes, ${Math.round(60 / BEAT)} BPM`;
+  const n = playable(diff).length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live || custom ? -1 : SONGS.findIndex((x) => x.id === track); syncWorld(idx);
+  $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; { const a = `art/${live ? 'tab' : custom ? 'own' : SONGS[idx].art}.jpg`; if ($('dArt').getAttribute('src') !== a) $('dArt').src = a; } $('dName').textContent = live ? 'Browser tab' : trackName;
+  $('dSub').textContent = live ? 'Mapped live as it plays' : diff === 'mine' ? (n ? `${n} cubes placed by you` : 'Your chart is empty') : `${n} cubes, ${Math.round(60 / BEAT)} BPM${SONGS[idx]?.mood === 0 ? ' · intense visuals' : ''}`;
   const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open the editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('edit').hidden = diff !== 'mine' || !n; $('edit').disabled = !ready || !!live;
   $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 3 seconds late on purpose.' : ''); $('info').hidden = !$('info').textContent;
 }
@@ -306,9 +330,13 @@ upright.addEventListener('change', () => { if (gateThen) gateSay(); });
 $('gate').onclick = async (e) => { ac.resume(); if (e.target.id === 'gateNo') { uprightOk = true; pass(); return; } await full(); if (!upright.matches) pass(); };
 function sideways(then) { full(); if (phone.matches && upright.matches && !uprightOk) gate(then); else then(); }
 if (phone.matches) { gate(null); gateThen = () => {}; if (/iPhone/.test(navigator.userAgent) && !navigator.standalone) $('gateI').hidden = false; }
-let theme = 'dream'; try { theme = localStorage.getItem('infall-world') === 'space' ? 'space' : 'dream'; } catch { /* storage blocked */ }
-function setWorld(t) { theme = t; document.documentElement.dataset.w = t; world.setTheme(t); document.querySelectorAll('[data-w]').forEach((b) => { if (b.tagName === 'BUTTON') { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); } }); try { localStorage.setItem('infall-world', t); } catch { /* storage blocked */ } }
-document.querySelectorAll('button[data-w]').forEach((b) => { b.onclick = () => setWorld(b.dataset.w); }); setWorld(theme);
+let theme = '', mine = 'space', moodNow = -1, turnT = 0; try { mine = localStorage.getItem('infall-world') === 'dream' ? 'dream' : 'space'; } catch { /* storage blocked */ }
+/** Every shipped song owns its world. For your own songs, you choose. */
+function syncWorld(idx) {
+  const g = isOwn() ? SONGS[idx] : null, t = g ? g.world : mine, m = g ? g.mood : t === 'dream' ? (live ? 3 : 2) : 1; $('worlds').hidden = !!g; document.querySelectorAll('button[data-w]').forEach((b) => { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); });
+  if (t === theme && m === moodNow) return; const first = !theme, swap = () => { document.documentElement.dataset.w = t; world.setTheme(t); world.setMood(m, true); }; clearTimeout(turnT); theme = t; moodNow = m; if (first) swap(); else { document.body.classList.add('turning'); turnT = setTimeout(() => { swap(); world.dip(); document.body.classList.remove('turning'); }, 190); }
+}
+document.querySelectorAll('button[data-w]').forEach((b) => { b.onclick = () => { mine = b.dataset.w; try { localStorage.setItem('infall-world', mine); } catch { /* storage blocked */ } refresh(); }; });
 function go(p) { const was = $('menu').dataset.p, chart = p === 'chart'; if (chart) { diff = 'mine'; p = 'play'; } else if (p === 'play' && diff === 'mine' && !charts.mine.length) diff = 'easy'; if (p !== 'play') { hush(); wantPreview = false; } $('menu').dataset.p = p; $('menu').scrollTop = 0; if (mode === 'menu') refresh(); if (p === 'play' && was !== 'play') { wantPreview = true; ac.resume(); preview(); } }
 document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { if (b.classList.contains('door')) full(); go(b.dataset.go); }; });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && mode === 'menu') go('home'); }); $('edit').onclick = () => { hush(); ac.resume(); diff = 'mine'; cursor = 0; setMode('edit'); };
@@ -325,15 +353,15 @@ function tick(ts) {
     for (const n of notes) {
       const left = T(n) - t; if (left > lv().ahead) break;
       if (!n.done && left > (mode === 'edit' ? -0.02 : -lv().win.good - 0.02 - (camOn ? LAG : 0))) show(n, left); else drop(n);
-      if (mode === 'play' && !n.done) { if (auto && left <= 0) cut(n, ang(n), t - T(n), true); else if (left < -lv().win.good - (camOn ? LAG : 0)) { n.done = true; run.miss++; run.combo = 0; pop(pos(n), 'MISS', '#ff9aa8'); drop(n); hud(); } }
+      if (mode === 'play' && !n.done) { if (auto && left <= 0) cut(n, ang(n), t - T(n), true); else if (left < -lv().win.good - (camOn ? LAG : 0)) { n.done = true; run.miss++; run.combo = 0; world.miss(); pop(pos(n), 'MISS', '#ff9aa8'); drop(n); hud(); } }
     }
     if (mode === 'edit' && playing && !recording) for (const n of notes) { const p = T(n); if (p > lastT && p <= t) chop(true); }
     if (mode === 'play' && ((!live && t > Math.min(OFF + END * BEAT + 0.6, song.duration + 0.3)) || (run.back === 'edit' && run.notes.every((n) => n.done) && run.total))) finish();
     if (mode === 'edit') { if (playing) { cursor = Math.min(END - 0.25, Math.max(0, beat)); if (beat >= END) stopEd(); say(); } drawTL(); }
   }
   lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > lv().ahead) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
-  for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; b.g.scale.setScalar(0.94 * Math.max(0.02, 1 - Math.pow(b.t / 0.62, 3))); if (b.t > 0.62) { scene.remove(b.g); bits.splice(i, 1); } }
-  world.frame(dt, ear.update(dt, playing || !!pv), mode === 'menu' ? 0 : mode === 'result' ? 0.45 : 1, ear.spec); drawFx(dt); requestAnimationFrame(tick);
+  for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; b.g.scale.setScalar(0.94 * Math.max(0.02, 1 - Math.pow(b.t / 0.4, 1.4))); if (b.t > 0.4) { scene.remove(b.g); bits.splice(i, 1); } }
+  world.frame(dt, ear.update(dt, playing || !!pv), mode === 'menu' ? (theme === 'space' ? 0.42 : 0) : mode === 'result' ? 0.45 : 1, ear.spec, mode === 'menu'); calm(mode === 'menu' && !pv && !document.hidden); drawFx(dt); requestAnimationFrame(tick);
 }
 let lastT = 0; const ghosts = [];
 function drawFx(dt) {
@@ -347,7 +375,7 @@ function drawFx(dt) {
   g2.globalCompositeOperation = 'source-over';
   if (camOn && mode === 'play' && !eye.seen) { g2.textAlign = 'center'; g2.fillStyle = '#eaf4ff'; g2.font = '700 22px ' + UIF; g2.fillText('Step back so the camera sees your arms', W / 2, H - 40); }
   g2.textAlign = 'center'; pops = pops.filter((p) => (p.t += dt) < 0.55);
-  for (const p of pops) { g2.globalAlpha = 1 - p.t / 0.55; g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px ${UIF}`; g2.fillStyle = p.color; g2.fillText(p.text, p.x, p.y - 34 - (reduce ? 0 : p.t * 40)); } g2.globalAlpha = 1;
+  for (const p of pops) { g2.globalAlpha = Math.min(1, 1.7 * (1 - p.t / 0.55)); g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px ${UIF}`; const y = p.y - 34 - (reduce ? 0 : p.t * 40); g2.lineJoin = 'round'; g2.lineWidth = 6; g2.strokeStyle = 'rgba(8,3,20,.8)'; g2.strokeText(p.text, p.x, y); g2.fillStyle = p.color; g2.fillText(p.text, p.x, y); } g2.globalAlpha = 1;
 }
-window.__kk = { go, get pv() { return pv; }, hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
+window.__kk = { go, SONGS, get theme() { return theme; }, get pv() { return pv; }, hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
 setMode('menu'); useOwn(0).then(() => loadSong(SONGS[1]).catch(() => {})); requestAnimationFrame(tick); setTimeout(() => world.warm(), 400);

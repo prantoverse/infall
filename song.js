@@ -1,8 +1,13 @@
-// Two original tracks. renderSong() is the synth that made songs/*.mp3; the game plays the files.
+// The track list. Add a song in three steps:
+//   1. songs/<id>.mp3 (music you made or may use)   2. art/<id>.jpg (square cover)
+//   3. an entry here: { id, name, blurb, time, bpm, world: 'space' | 'dream', mood: 0-3, art, chart: true }
+// chart: true loads songs/<id>.json, the file that "Save file" in the chart editor gives you. One hand-made map becomes all
+// four difficulties. Leave chart out and the song is mapped automatically.
+// The two songs below are original. First Light is made by tools/first_light.py, Tidal Lock by renderSong().
 export const SONGS = [
-  { id: 'horizon', name: 'First Light', bpm: 124, bars: 32, chords: [[57, 60, 64], [53, 57, 60], [48, 55, 64], [55, 59, 62]], roots: [33, 29, 36, 31],
-    hookA: [76, 0, 72, 74, 0, 76, 0, 79, 0, 76, 74, 0, 72, 0, 69, 0], hookB: [81, 0, 79, 76, 0, 79, 0, 81, 84, 0, 81, 0, 79, 76, 74, 0] },
-  { id: 'tidal', name: 'Tidal Lock', bpm: 146, bars: 40, broken: true, chords: [[50, 57, 65], [50, 58, 65], [48, 55, 63], [45, 57, 61]], roots: [38, 34, 36, 33],
+  { id: 'horizon', name: 'First Light', blurb: 'A fever dream at sunrise. Start here.', time: '1:02', world: 'dream', mood: 0, art: 'light', bpm: 124, bars: 32, chords: [[57, 61, 64], [57, 61, 67], [58, 62, 65], [55, 58, 62]], roots: [33, 33, 34, 31],
+    hookA: [76, 0, 77, 76, 0, 73, 0, 74, 0, 76, 74, 73, 0, 70, 0, 69], hookB: [81, 0, 82, 81, 0, 79, 0, 81, 85, 0, 82, 81, 79, 0, 77, 76] },
+  { id: 'tidal', name: 'Tidal Lock', blurb: 'Dark, fast, at the edge of a black hole', time: '1:06', world: 'space', mood: 1, art: 'tidal', bpm: 146, bars: 40, broken: true, chords: [[50, 57, 65], [50, 58, 65], [48, 55, 63], [45, 57, 61]], roots: [38, 34, 36, 33],
     hookA: [74, 0, 0, 77, 0, 0, 76, 0, 74, 0, 0, 69, 0, 0, 72, 0], hookB: [81, 0, 77, 0, 0, 82, 81, 0, 77, 0, 74, 0, 76, 0, 77, 73] },
 ];
 /** Song sections, scaled to the song's length: intro, A, B, break, C, end. */

@@ -13,6 +13,12 @@ Songs and camera video are processed on your device and never uploaded.
 ## Run it
 No build step. Serve the folder with any static server (`python3 -m http.server`) and open it. The camera needs https or localhost.
 
+## Add a song
+1. Put the music in `songs/<id>.mp3` and a square cover in `art/<id>.jpg`. Only use music you made or have permission to use.
+2. Optional: load the song in the game, make a chart, press **Save file**, and store it as `songs/<id>.json`. One chart becomes all four difficulties.
+3. Add an entry to the list in `song.js` with its `world` (`space` or `dream`). Set `chart: true` if you made a chart, or leave it out to have the song mapped automatically.
+4. Run `python3 release.py` and push.
+
 ## Built with
 three.js (MIT), MediaPipe Pose (Apache 2.0), and open-licensed fonts (OFL). The audio listener and accretion disk come from [AFTERIMAGE](https://github.com/prantoverse/AFTERIMAGE).
 

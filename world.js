@@ -19,14 +19,14 @@ export function makeWorld(canvas, reduce) {
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
   const api = {}, space = [], dream = []; // things that belong to one world only
   const specNow = new Float32Array(32), specTex = new THREE.DataTexture(new Uint8Array(32), 32, 1, THREE.RedFormat); specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.unpackAlignment = 1; specTex.needsUpdate = true;
-  const u = { uT: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uKick: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uFlow: { value: 0 }, uOpen: { value: 0 }, uRip: { value: 9 }, uC2: { value: new THREE.Vector3(3, 0, 0.2) }, uSpec: { value: specTex }, uDream: { value: 1 }, uTop: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uLow: { value: new THREE.Color() },
+  const u = { uT: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uKick: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uFlow: { value: 0 }, uOpen: { value: 0 }, uRip: { value: 9 }, uC2: { value: new THREE.Vector3(3, 0, 0.2) }, uSpec: { value: specTex }, uDream: { value: 1 }, uTrip: { value: 1 }, uBlink: { value: 0 }, uGlow: { value: 0 }, uTop: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uLow: { value: new THREE.Color() },
     uW: { value: Array.from({ length: 5 }, () => new THREE.Vector4(99, 0, 0, 0)) }, uPix: { value: 1 } };
 
   // --- black hole, bent starlight, vertical jet
   const hole = new THREE.Group(); scene.add(hole);
   const sky = new THREE.Mesh(new THREE.PlaneGeometry(520, 300), new THREE.ShaderMaterial({ uniforms: u, depthWrite: false, toneMapped: false,
     vertexShader: `varying vec2 vP; void main(){ vP=position.xy/${HOLE_R.toFixed(1)}; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: `varying vec2 vP; uniform float uT,uBass,uMid,uTreble,uKick,uOpen,uRip; uniform vec3 uFlash,uC2,uTop,uMidC,uLow; uniform sampler2D uSpec; ${NOISE}
+    fragmentShader: `varying vec2 vP; uniform float uT,uBass,uMid,uTreble,uKick,uOpen,uRip; uniform vec3 uFlash,uC2,uTop,uMidC,uLow; uniform float uTrip,uBlink,uGlow; uniform sampler2D uSpec; ${NOISE}
     float spec(float a){ return texture2D(uSpec,vec2((abs(a)/3.14159*30.+.5)/32.,.5)).r; }
     vec3 stars(vec2 p,float dens){ vec2 g=floor(p), f=fract(p)-.5; float h=hash(g); if(h>dens) return vec3(0.); vec2 o=(vec2(hash(g+3.1),hash(g+7.7))-.5)*.7; float d=length(f-o), s=hash(g+1.7);
       float tw=.55+.45*sin(uT*(1.+s*3.)+s*40.); return mix(vec3(.55,.75,1.),vec3(1.,.7,.45),step(.82,s))*smoothstep(.09*(.4+s),0.,d)*(.25+s*s*1.6)*tw*(1.+uTreble); }
@@ -36,19 +36,26 @@ export function makeWorld(canvas, reduce) {
       vec2 q=p*(1.-1.05*R*R/max(r*r,.05)-wv*.28)-e*R2*R2*1.05/max(r2*r2,.004);                       // light bends around the mass
       vec3 c=vec3(.0012,.0026,.007);
       c+=stars(q*5.,.2)+stars(q*11.+9.,.12)*.6;
-      // painted sky: dusk gradient and slow brushed clouds, meeting the floor at the horizon
-      float hy=p.y-.17, y=max(hy,0.); vec3 sk=mix(uLow,uMidC,smoothstep(0.,1.9,y)); sk=mix(sk,uTop,smoothstep(1.,4.6,y)); sk*=smoothstep(-1.6,-.1,hy);
-      vec2 cu=q*vec2(.36,.62)+vec2(uT*.012,0.); float wp=vn(cu*1.7+uT*.02); cu+=wp*.7; float cf=fbm(cu), cg=vn(cu*2.+vec2(-.5,.55));
-      float cm=smoothstep(.44,.64,cf)*smoothstep(.1,1.2,y); sk=mix(sk,mix(uMidC*.55,uLow*1.25+.03,smoothstep(.25,.8,cf*1.3-cg*.35+.1)),cm*.85);
-      c=c*smoothstep(1.6,4.5,y)*(1.-cm)*1.5+sk*(.8+.35*uBass);
+      // painted sky: dusk gradient and slow brushed clouds, meeting the floor at the horizon. uTrip melts it into liquid colour
+      float hy=p.y-.17, y=max(hy,0.); vec2 mq=q*.34+vec2(uT*.03,-uT*.02); float m1=vn(mq*1.6+uT*.05), m2=vn(mq*2.3+m1*2.6-uT*.04);
+      float ys=y+uTrip*(m2-.5)*1.7*smoothstep(0.,1.5,y); vec3 sk=mix(uLow,uMidC,smoothstep(0.,1.9,ys)); sk=mix(sk,uTop,smoothstep(1.,4.6,ys));
+      float bands=m1*2.2+m2*3.4+r*.16-uT*.11; vec3 ac=.5+.5*cos(6.2832*(bands*.55+vec3(0.,.33,.62)+uT*.02)); float vein=smoothstep(.72,1.,abs(sin(bands*6.2832)));
+      sk=mix(sk,ac*ac*vec3(.62,.30,.56)*(.35+.4*uBass),uTrip*.72*smoothstep(.05,1.1,y))+uTrip*vein*ac*.13*smoothstep(.2,1.4,y)*(1.+uKick); sk*=smoothstep(-1.6,-.1,hy);
+      vec2 cu=q*vec2(.36,.62)+vec2(uT*.012,0.); cu+=vn(cu*1.7+uT*.02)*(.7+uTrip*.6); float cf=fbm(cu), cg=vn(cu*2.+vec2(-.5,.55));
+      float cm=smoothstep(.44,.64,cf)*smoothstep(.1,1.2,y)*(1.-.45*uTrip); sk=mix(sk,mix(uMidC*.55,uLow*1.25+.03,smoothstep(.25,.8,cf*1.3-cg*.35+.1)),cm*.85);
+      sk+=vec3(.30,.17,.05)*uGlow*smoothstep(3.6,0.,y);
+      c=c*smoothstep(1.6,4.5,y)*(1.-cm)*1.5+sk*(.62+.3*uBass);
       c+=mix(uLow,vec3(.3,.4,.9),.4)*wv*.35;
-      // the hole is the pupil of a great eye: lids, ivory, iris
-      { float W=4.6, ey=p.y*(1.+.05*p.x*sign(p.y)); float open=uOpen*(1.-.06*uKick); float lid=1.72*open*max(0.,1.-pow(abs(p.x)/W,2.1)); float dl=(abs(ey)-lid); float in_=smoothstep(.03,-.03,dl)*step(abs(p.x),W);
-        vec3 iv=mix(vec3(.30,.17,.20),vec3(.50,.39,.36),smoothstep(W,.8,abs(p.x)))*(.55+.45*smoothstep(0.,.8,-dl)); iv*=.93+.14*vn(p*vec2(3.,9.));
-        float ir=smoothstep(1.98,1.9,r); float fib=fbm(vec2(a*9.,r*1.6-uT*.05))*.6+.4*vn(vec2(a*34.,r*2.)); vec3 irc=mix(vec3(.02,.20,.34),vec3(.10,.55,.62),fib); irc=mix(irc,vec3(.95,.42,.10),smoothstep(1.55,1.02,r+.35*fib-.1)); irc*=(.55+.9*fib)*(.6+.35*uMid+.5*uKick+.8*sp)*smoothstep(2.,1.75,r);
-        vec3 eye=mix(iv*.62,irc,ir); eye*=.35+.65*smoothstep(0.,.55,-dl); c=mix(c,eye,in_*step(.02,uOpen));
+      // small eyes that open in the clouds and look around
+      if(uTrip>.01&&y>.6) for(int i=0;i<6;i++){ float f=float(i); vec2 e0=vec2((mod(f*2.37,6.)-3.)*2.1+.3*sin(uT*.2+f), 2.7+1.5*fract(f*.618)+.25*sin(uT*.31+f*2.)); float s=.55+.3*fract(f*.37); vec2 z=(p-e0)/s; float ca=cos(sin(f*4.)*.5), sa=sin(sin(f*4.)*.5); z=mat2(ca,-sa,sa,ca)*z;
+        float op=smoothstep(-.35,.35,sin(uT*.45+f*1.9))*uTrip*uOpen; float ld=.62*op*max(0.,1.-z.x*z.x)-abs(z.y); if(op>.02&&abs(z.x)<1.&&ld>-.1){ vec2 g=vec2(sin(uT*.5+f),cos(uT*.37+f))*.14; float ri=length(z-g); vec3 ey=mix(vec3(.55,.45,.46),.5+.5*cos(6.2832*(f*.21+uT*.05+vec3(0.,.33,.67))),smoothstep(.4,.36,ri)); ey*=smoothstep(.14,.18,ri)*(.55+.45*smoothstep(0.,.25,ld)); c=mix(c,ey*.62,smoothstep(0.,.05,ld)); c*=1.-.85*exp(-pow(ld*26.,2.))*smoothstep(.02,.3,op)*smoothstep(1.,.8,abs(z.x)); } }
+      // the hole is the pupil of a great eye: lids, plum ivory, iris. It sleeps until you play, and blinks when you miss
+      { float W=4.6, ey=p.y*(1.+.05*p.x*sign(p.y)); float open=uOpen*(1.-.06*uKick)*(1.-uBlink*.92); float lid=1.72*open*max(0.,1.-pow(abs(p.x)/W,2.1)); float sag=-.42*(1.-open)*max(0.,1.-pow(abs(p.x)/W,2.)); ey-=sag; float dl=(abs(ey)-lid); float in_=smoothstep(.03,-.03,dl)*step(abs(p.x),W);
+        vec3 iv=mix(vec3(.15,.05,.13),vec3(.27,.14,.20),smoothstep(W,.8,abs(p.x)))*(.5+.5*smoothstep(0.,.8,-dl)); iv*=.9+.2*vn(p*vec2(3.,9.)); iv+=uTrip*ac*.05;
+        float ir=smoothstep(1.98,1.9,r); float ka=abs(mod(a+uT*.06*uTrip,.5236)-.2618)*uTrip+a*(1.-uTrip); float fib=fbm(vec2(ka*9.,r*1.6-uT*(.05+.12*uTrip)))*.6+.4*vn(vec2(ka*34.,r*2.)); vec3 irc=mix(vec3(.01,.14,.26),vec3(.06,.42,.50),fib); irc=mix(irc,(.5+.5*cos(6.2832*(r*.9-uT*.12+fib*.5+vec3(.55,.2,0.))))*vec3(.62,.42,.6),uTrip*.75); irc=mix(irc,vec3(.95,.42,.10),smoothstep(1.55,1.02,r+.35*fib-.1)); irc*=(.45+.8*fib)*(.5+.35*uMid+.5*uKick+.7*sp)*smoothstep(2.,1.75,r);
+        vec3 eye=mix(iv*.8,irc,ir); eye*=.35+.65*smoothstep(0.,.55,-dl); c=mix(c,eye,in_*smoothstep(.02,.1,open));
         float ln=exp(-abs(dl)*(dl>0.?9.:22.))*step(abs(p.x),W+.2)*smoothstep(W+.25,W-.9,abs(p.x)); c=mix(c,uTop*.35,ln*.9);
-        if(ey>0.&&dl>0.){ float k=p.x*3.1+p.x*dl*.9; float la=smoothstep(.34,.0,abs(fract(k)-.5)+dl*.62)*smoothstep(W,W-1.3,abs(p.x)); c=mix(c,uTop*.25,la*.95); } }
+        float up=mix(-1.,1.,smoothstep(.1,.45,open)); if(ey*up>0.&&dl>0.){ float k=p.x*3.1+p.x*dl*.9; float la=smoothstep(.34,.0,abs(fract(k)-.5)+dl*.62)*smoothstep(W,W-1.3,abs(p.x)); c=mix(c,uTop*.25,la*.95*abs(up)); } }
       float sw=a+uT*.5+1.6/r; float st=fbm(vec2(r*13.,0.)+vec2(cos(sw),sin(sw))*1.6);
       float d=r-R; float glow=exp(-max(d,0.)*(5.6-1.8*uBass))+.10*exp(-max(d,0.)*1.5);
       vec3 ringC=mix(vec3(.8,.22,.05),vec3(1.,.62,.28),st);
@@ -118,11 +125,11 @@ export function makeWorld(canvas, reduce) {
     m.frustumCulled = false; scene.add(m); space.push(m); }
 
   // a checkered floor sliding out from under the eye
-  { const m = new THREE.Mesh(new THREE.PlaneGeometry(420, 90), new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, toneMapped: false,
-      vertexShader: 'varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }',
-      fragmentShader: `varying vec3 vW; uniform float uFlow,uBass,uKick,uOpen; uniform vec3 uTop,uMidC,uLow; uniform vec4 uW[5]; ${LIT}
-      void main(){ vec2 g=vec2(vW.x,vW.z-uFlow*88.)/6.; vec2 w=max(fwidth(g),vec2(1e-4)); vec2 t=abs(fract(g*.5)-.5)*2.; vec2 s=smoothstep(.5-w,.5+w,t); float ck=mix(s.x+s.y-2.*s.x*s.y,.5,smoothstep(.35,1.1,max(w.x,w.y))); float far=smoothstep(-22.,-74.,vW.z);
-        vec3 c=mix(uTop*.55,uLow*.62+uMidC*.25,ck); c+=vec3(1.,.55,.22)*exp(-abs(vW.x)*.13)*far*(.10+.22*uBass+.3*uKick)*uOpen; c+=lit(vW.z,.1)*(.08+.3*ck); c=mix(c,uLow*.8,far*far*.75); gl_FragColor=vec4(c,smoothstep(130.,50.,abs(vW.x))*smoothstep(-6.,-24.,vW.z)); }` }));
+  { const m = new THREE.Mesh(new THREE.PlaneGeometry(420, 90, 120, 60), new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, toneMapped: false,
+      vertexShader: `varying vec3 vW; uniform float uT,uTrip,uBass; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; float k=uTrip*smoothstep(4.,30.,abs(w.x)+max(0.,-w.z-20.)*.4); w.y+=k*(1.1+1.6*uBass)*(sin(w.x*.13+uT*.8)+sin(w.z*.17-uT*1.1+w.x*.05)); gl_Position=projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: `varying vec3 vW; uniform float uFlow,uBass,uKick,uOpen,uT,uTrip,uGlow; uniform vec3 uTop,uMidC,uLow; uniform vec4 uW[5]; ${LIT}
+      void main(){ vec2 g=vec2(vW.x,vW.z-uFlow*88.)/6.; g+=uTrip*.42*vec2(sin(g.y*.55+uT*.5)+.5*sin(vW.x*.11-uT*.4),sin(g.x*.5-uT*.45)); vec2 w=max(fwidth(g),vec2(1e-4)); vec2 t=abs(fract(g*.5)-.5)*2.; vec2 s=smoothstep(.5-w,.5+w,t); float ck=mix(s.x+s.y-2.*s.x*s.y,.5,smoothstep(.35,1.1,max(w.x,w.y))); float far=smoothstep(-22.,-74.,vW.z);
+        vec3 hue=.5+.5*cos(6.2832*(vW.x*.012+vW.z*.018+uT*.05+vec3(.02,.36,.6))); vec3 c=mix(uTop*.45,mix(uLow*.42+uMidC*.2,hue*vec3(.42,.2,.38),uTrip*.7),ck); c*=.55+.45*smoothstep(3.,26.,abs(vW.x)); c+=vec3(.2,.1,.03)*uGlow*ck; c+=vec3(1.,.55,.22)*exp(-abs(vW.x)*.13)*far*(.10+.22*uBass+.3*uKick)*uOpen; c+=lit(vW.z,.1)*(.08+.3*ck); c=mix(c,uLow*.8,far*far*.75); gl_FragColor=vec4(c,smoothstep(130.,50.,abs(vW.x))*smoothstep(-6.,-24.,vW.z)); }` }));
     m.rotation.x = -Math.PI / 2; m.position.set(0, -13, -31); m.renderOrder = -9; scene.add(m); dream.push(m); }
   // doors, arches, stairs, spheres and a crescent, adrift around the eye
   { const bx = (w, h, d, x = 0, y = 0, z = 0, ry = 0) => new THREE.BoxGeometry(w, h, d).rotateY(ry).translate(x, y, z).toNonIndexed();
@@ -133,16 +140,16 @@ export function makeWorld(canvas, reduce) {
     const door = join([bx(0.14, 2.4, 0.2, -0.65), bx(0.14, 2.4, 0.2, 0.65), bx(1.44, 0.14, 0.2, 0, 1.2), dye(new THREE.BoxGeometry(1.1, 2.24, 0.07).translate(0.55, 0, 0).rotateY(-0.9).translate(-0.58, 0, 0).toNonIndexed(), [0.08, 0.42, 0.44])]);
     const stairs = join(Array.from({ length: 6 }, (_, i) => bx(1.1, 0.12, 0.4, 0, i * 0.36 - 0.9, -i * 0.44 + 1.1, i * 0.05)));
     const mat = new THREE.ShaderMaterial({ uniforms: u, side: THREE.DoubleSide, toneMapped: false,
-      vertexShader: `attribute vec4 aO; attribute vec2 aS; attribute vec3 aC; uniform float uFlow,uT; varying vec3 vW,vC; void main(){ float a=sin(uT*.22+aS.x*3.)*.9+aS.x; vec3 p=position*aO.w; float b=(aS.y-.5)*.9+.15*sin(uT*.3+aS.x); p.xy=mat2(cos(b),-sin(b),sin(b),cos(b))*p.xy; p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz; float z=-72.+fract(aO.z+uFlow*.35)*90.; p+=vec3(aO.xy*(.45+.55*smoothstep(-72.,-10.,z)),z); vW=p; vC=aC; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-      fragmentShader: `varying vec3 vW,vC; uniform float uKick,uBass; uniform vec3 uTop,uMidC,uLow; uniform vec4 uW[5]; ${LIT} void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,cameraPosition-vW)<0.) n=-n; vec3 l=normalize(vec3(0.,0.,-75.)-vW); float k=max(dot(n,normalize(vec3(-.55,.7,.45))),0.), back=max(dot(n,l),0.), side=max(dot(n,normalize(vec3(-vW.xy,0.))),0.);
-        vec3 c=vC*(uMidC*.5+uTop*.6+vec3(.62,.46,.36)*k+vec3(1.,.5,.2)*(back*.8+side*.3)*(.4+.5*uBass+.6*uKick))+vC*lit(vW.z,.1)*(.2+side); gl_FragColor=vec4(mix(uMidC*.8,c,smoothstep(-74.,-40.,vW.z)),1.); }` });
+      vertexShader: `attribute vec4 aO; attribute vec2 aS; attribute vec3 aC; uniform float uFlow,uT,uTrip; varying vec3 vW,vC; void main(){ float a=sin(uT*.22+aS.x*3.)*.9+aS.x; vec3 p=position*aO.w; float b=(aS.y-.5)*.9+.15*sin(uT*.3+aS.x); p.xy=mat2(cos(b),-sin(b),sin(b),cos(b))*p.xy; p.xz=mat2(cos(a),-sin(a),sin(a),cos(a))*p.xz; float z=-72.+fract(aO.z+uFlow*.35)*90.; p.x+=uTrip*.22*sin(p.y*2.6+uT*1.3+aS.x); p.y-=uTrip*.28*abs(sin(p.x*1.9+aS.x))*(.5+.5*sin(uT*.7+aS.x)); p+=vec3(aO.xy*(.92+.55*smoothstep(-60.,-6.,z)),z); vW=p; vC=aC; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
+      fragmentShader: `varying vec3 vW,vC; uniform float uKick,uBass,uT,uTrip; uniform vec3 uTop,uMidC,uLow; uniform vec4 uW[5]; ${LIT} void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,cameraPosition-vW)<0.) n=-n; vec3 l=normalize(vec3(0.,0.,-75.)-vW); float k=max(dot(n,normalize(vec3(-.55,.7,.45))),0.), back=max(dot(n,l),0.), side=max(dot(n,normalize(vec3(-vW.xy,0.))),0.);
+        vec3 c=vC*(uMidC*.5+uTop*.6+vec3(.62,.46,.36)*k+vec3(1.,.5,.2)*(back*.8+side*.3)*(.4+.5*uBass+.6*uKick))+vC*lit(vW.z,.1)*(.2+side); c=mix(c,c*(.55+.9*(.5+.5*cos(6.2832*(vW.y*.05+uT*.07+vec3(0.,.33,.67))))),uTrip*.8); gl_FragColor=vec4(mix(uMidC*.8,c*.8,smoothstep(-74.,-40.,vW.z)),1.); }` });
     for (const [g, N, a, b] of [[door, 6, 1, 1.9], [arch(), 5, 1, 2], [stairs, 6, 0.9, 1.6], [ball([0.85, 0.25, 0.2]), 6, 0.3, 1], [ball([0.1, 0.48, 0.52]), 6, 0.3, 1.2], [moon(), 4, 0.8, 1.4]]) {
-      const o = new Float32Array(N * 4), s = new Float32Array(N * 2); g.instanceCount = N; for (let i = 0; i < N; i++) { const t = Math.random() * 6.283, r = 9 + Math.random() * 13; o.set([Math.cos(t) * r * 1.15, Math.sin(t) * r * 0.8 + 1.5, (i + Math.random()) / N, a + Math.random() * (b - a)], i * 4); s.set([Math.random() * 6.283, Math.random()], i * 2); }
+      const o = new Float32Array(N * 4), s = new Float32Array(N * 2); g.instanceCount = N; for (let i = 0; i < N; i++) { const t = Math.random() * 6.283, r = 12.5 + Math.random() * 12; o.set([Math.cos(t) * r * 1.2, Math.sin(t) * r * 0.85 + 1.5, (i + Math.random()) / N, a + Math.random() * (b - a)], i * 4); s.set([Math.random() * 6.283, Math.random()], i * 2); }
       g.setAttribute('aO', new THREE.InstancedBufferAttribute(o, 4)); g.setAttribute('aS', new THREE.InstancedBufferAttribute(s, 2)); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; scene.add(m); dream.push(m); } }
 
   // every track paints its own sky
-  const MOODS = [[[0.05, 0.022, 0.075], [0.21, 0.062, 0.075], [0.44, 0.165, 0.075]], [[0.012, 0.026, 0.10], [0.035, 0.06, 0.20], [0.30, 0.13, 0.25]], [[0.006, 0.07, 0.115], [0.03, 0.18, 0.20], [0.46, 0.31, 0.17]], [[0.02, 0.06, 0.20], [0.09, 0.17, 0.32], [0.46, 0.27, 0.22]]].map((m) => m.map((c) => new THREE.Color(...c)));
-  let mood = MOODS[0]; u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]);
+  const MOODS = [[[0.045, 0.012, 0.10], [0.24, 0.035, 0.13], [0.48, 0.15, 0.07]], [[0.012, 0.026, 0.10], [0.035, 0.06, 0.20], [0.30, 0.13, 0.25]], [[0.006, 0.07, 0.115], [0.03, 0.18, 0.20], [0.46, 0.31, 0.17]], [[0.02, 0.06, 0.20], [0.09, 0.17, 0.32], [0.46, 0.27, 0.22]]].map((m) => m.map((c) => new THREE.Color(...c)));
+  const TRIP = [1, 0, 0.35, 0.25]; let trip = 1, mood = MOODS[0]; u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]);
 
   const key = new THREE.DirectionalLight(0xdfeaff, 1.5); key.position.set(-3, 6, 8); scene.add(key);
   const flashLight = new THREE.PointLight(0xffffff, 0, 16, 1.6); scene.add(flashLight);
@@ -165,12 +172,14 @@ export function makeWorld(canvas, reduce) {
   const mats = PAL.map((pal, i) => { const k = i ? 1.5 : 1, s = gem(pal, null, k), f = gem(pal, i ? sTap : sArrow, k); return { all: [s, s, s, s, f, s], side: s }; });
   const BOX = new RoundedBoxGeometry(1, 1, 1, 5, 0.15), HALF = new RoundedBoxGeometry(1, 0.49, 1, 4, 0.11), UNIT = new THREE.PlaneGeometry(1, 1);
   const hot = PAL.map((pal) => new THREE.MeshBasicMaterial({ map: paint((g) => { g.fillStyle = grad(g, pal); g.fillRect(0, 0, 512, 512); const r = g.createRadialGradient(256, 256, 10, 256, 256, 260); r.addColorStop(0, 'rgba(255,255,255,.85)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 512, 512); }), color: new THREE.Color(1.5, 1.5, 1.5) }));
-  const cube = (tap) => new THREE.Mesh(BOX, mats[tap ? 1 : 0].all);
+  const edge = [[0.62, 0.86, 1.6], [1.7, 1.15, 0.5]].map((c) => new THREE.MeshBasicMaterial({ color: new THREE.Color(...c), side: THREE.BackSide, toneMapped: false })), shade = new THREE.MeshBasicMaterial({ color: 0x04020c, side: THREE.BackSide });
+  const cube = (tap) => { const m = new THREE.Mesh(BOX, mats[tap ? 1 : 0].all), e = new THREE.Mesh(BOX, edge[tap ? 1 : 0]), d = new THREE.Mesh(BOX, shade); e.scale.setScalar(1.075); d.scale.setScalar(1.19); m.add(e, d); return m; };
+  { const veil = (z, s, al) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(s, s * 0.8), new THREE.ShaderMaterial({ uniforms: { ...u, uA: { value: al } }, transparent: true, depthWrite: false, toneMapped: false, vertexShader: 'varying vec2 v; void main(){ v=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: 'varying vec2 v; uniform float uA,uOpen,uKick; uniform vec3 uTop; void main(){ float r=length(v*vec2(1.,1.15)); gl_FragColor=vec4(uTop*.22,uA*uOpen*smoothstep(1.,.18,r)*(1.-.25*uKick)); }' })); m.position.set(0, -0.3, z); m.renderOrder = 2; scene.add(m); dream.push(m); }; veil(-30, 44, 0.5); veil(-15, 25, 0.42); }
   const half = (tap, s) => { const g = new THREE.Group(), a = new THREE.Mesh(HALF, mats[tap ? 1 : 0].side), b = new THREE.Mesh(UNIT, hot[tap ? 1 : 0]); a.position.y = s * 0.25; b.rotation.x = s * Math.PI / 2; b.scale.setScalar(0.8); b.position.y = s * -0.004; g.add(a, b); return g; };
   // timing guides: close in on the cell and meet the cube on the beat
   const gRing = new THREE.RingGeometry(0.6, 0.635, 56), gSq = new THREE.RingGeometry(0.76, 0.8, 4, 1, Math.PI / 4);
-  const guide = (tap) => new THREE.Mesh(tap ? gRing : gSq, new THREE.MeshBasicMaterial({ color: (tap ? TAPC : SLASH).clone().multiplyScalar(1.6), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
-
+  const guide = (tap) => new THREE.Mesh(tap ? gRing : gSq, new THREE.MeshBasicMaterial({ color: (tap ? TAPC : SLASH).clone().lerp(new THREE.Color(1, 1, 1), 0.22).multiplyScalar(1.8), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
   // --- sparks
   const SN = 900, sp = { p: new Float32Array(SN * 3), c: new Float32Array(SN * 3), v: new Float32Array(SN * 3), l: new Float32Array(SN), i: 0 };
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp.p, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sp.c, 3)); sp.p.fill(999);
@@ -202,9 +211,9 @@ export function makeWorld(canvas, reduce) {
     fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uH,uR; uniform vec3 uCol; uniform float uP,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
     void main(){ vec4 b=texture2D(tDiffuse,v); vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.)); float d=length((p-uH)*vec2(uR.x,1.))/uR.y; s+=max(c-.2,0.)*k*smoothstep(.8,.95,d)*smoothstep(1.5,1.1,d); k*=.965; p+=st; } gl_FragColor=vec4(b.rgb+s/float(N)*uP*uCol,1.); }` });
   composer.addPass(shafts); composer.addPass(new OutputPass());
-  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uA: { value: 0 }, uS: { value: 0 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform float uA,uS; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-    void main(){ vec2 d=v-.5; vec2 o=d*dot(d,d)*(.003+uA*.022); vec3 c=vec3(texture2D(tDiffuse,v+o).r,texture2D(tDiffuse,v).g,texture2D(tDiffuse,v-o).b); c*=mix(1.,smoothstep(.95,.25,length(d*vec2(1.,.85))),.6); c+=(h(v*917.+uS)-.5)*.022; gl_FragColor=vec4(c,1.); }` });
+  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uA,uS,uDim,uW,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+    void main(){ vec2 d=v-.5; float ed=smoothstep(.26,.6,length(d*vec2(1.,.9)))*uW; vec2 q=v+ed*.016*vec2(sin(v.y*13.+uT*1.1),cos(v.x*11.-uT*.9)); vec2 o=d*dot(d,d)*(.003+uA*.022+ed*.05); vec3 c=vec3(texture2D(tDiffuse,q+o).r,texture2D(tDiffuse,q).g,texture2D(tDiffuse,q-o).b); c*=uDim; c*=mix(1.,smoothstep(.95,.25,length(d*vec2(1.,.85))),.6); c+=(h(v*917.+uS)-.5)*.022; gl_FragColor=vec4(c,1.); }` });
   composer.addPass(lens);
 
   const v = new THREE.Vector3(); let probed = false;
@@ -218,21 +227,22 @@ export function makeWorld(canvas, reduce) {
   const throat = (z) => { const s = (base0.z - z) / (base0.z - HOLE_Z); return base0.y + (center.y - base0.y) * s; };
   const hq = new URLSearchParams(location.search).has('hq'); // ?hq keeps full quality, for recording
   let relayout = () => {};
-  let open = 0, lastKick = 0;
-  function frame(dt, f, want, spec) {
+  let open = 0, lastKick = 0, blink = 0, glory = 0, intro = 0, dim = 1, px = 0, py = 0; addEventListener('pointermove', (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; });
+  function frame(dt, f, want, spec, calm) {
+    blink *= Math.exp(-dt * 7); u.uBlink.value = Math.min(1, blink * 1.2); u.uGlow.value += (glory - u.uGlow.value) * (1 - Math.exp(-dt * 1.5)); u.uTrip.value += ((calm ? trip * 0.35 : reduce ? trip * 0.4 : trip) - u.uTrip.value) * (1 - Math.exp(-dt * 1.4)); intro = Math.max(0, intro - dt / 2.2); dim += (1 - dim) * (1 - Math.exp(-dt * (intro > 0.55 ? 0.8 : 4)));
     { const k = 1 - Math.exp(-dt * 3); u.uTop.value.lerp(mood[0], k); u.uMidC.value.lerp(mood[1], k); u.uLow.value.lerp(mood[2], k); }
     open += (want - open) * (1 - Math.exp(-dt * (want > open ? 2.6 : 4))); if (Math.abs(want - open) < 0.002) open = want; const t = u.uT.value; u.uOpen.value = open; api.disk.scale.setScalar(Math.max(0.001, HOLE_R * open)); api.disk.visible = open > 0.01;
     u.uRip.value += dt; if (!reduce && f.kick > 0.6 && f.kick > lastKick + 0.15 && u.uRip.value > 0.28) u.uRip.value = 0; lastKick = f.kick;
     const wide = cam.aspect > 1, rx = wide ? 3.1 : 1.75, a2 = t * 0.32; u.uC2.value.set(Math.cos(a2) * rx, Math.sin(a2) * (wide ? 0.95 : 2.3) + 0.35, 0.17 + 0.05 * f.mid + 0.04 * f.kick);
     for (let i = 0; i < 32; i++) { const s = spec[i], o = specNow[i]; specNow[i] = o + (s - o) * (1 - Math.exp(-dt * (s > o ? 24 : 7))); specTex.image.data[i] = Math.min(255, specNow[i] * 255); } specTex.needsUpdate = true;
-    u.uT.value += dt; u.uFlow.value = (u.uFlow.value + dt * (0.1 + f.bass * 0.09)) % 1000; u.uBass.value = f.bass; u.uMid.value = f.mid; u.uTreble.value = f.treble; u.uKick.value = reduce ? f.kick * 0.25 : f.kick;
+    u.uT.value += dt; u.uFlow.value = (u.uFlow.value + dt * (calm ? 0.012 : 0.1 + f.bass * 0.09)) % 1000; u.uBass.value = f.bass; u.uMid.value = f.mid; u.uTreble.value = f.treble; u.uKick.value = reduce ? f.kick * 0.25 : f.kick;
     for (const w of u.uW.value) { w.x += dt * 95; w.z *= Math.exp(-dt * 0.9); if (w.x > 20) w.z = 0; }
     flash.multiplyScalar(Math.exp(-dt * 6)); u.uFlash.value.copy(flash); flashLight.intensity *= Math.exp(-dt * 9);
     for (let i = 0; i < SN; i++) { if (sp.l[i] <= 0) continue; const j = i * 3; sp.l[i] -= dt * 1.7; const k = Math.max(0, sp.l[i]); sp.v[j + 1] -= 9 * dt; for (let q = 0; q < 3; q++) { sp.p[j + q] += sp.v[j + q] * dt; sp.c[j + q] = base[j + q] * k * k; } if (k <= 0) sp.p[j] = 999; }
     sg.attributes.position.needsUpdate = sg.attributes.color.needsUpdate = true;
     for (let i = flares.length - 1; i >= 0; i--) { const m = flares[i], d = m.userData; d.t += dt / 0.2; const k = 1 - d.t; if (k <= 0) { scene.remove(m); m.material.dispose(); if (d.tap) m.geometry.dispose(); flares.splice(i, 1); continue; } m.material.opacity = k * k; if (d.tap) m.scale.setScalar(0.5 + (1 - k * k) * 1.5); else m.scale.set(2.2 + (1 - k) * 4, 0.09 * k, 1); }
-    if (!reduce) { cam.position.set(Math.sin(u.uT.value * 0.31) * 0.05, base0.y + Math.sin(u.uT.value * 0.43) * 0.04, base0.z - f.kick * 0.07); cam.updateMatrixWorld(); }
-    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
+    if (!reduce) { const k = calm ? 1 : 0, e = intro * intro * (3 - 2 * intro); cam.position.set(Math.sin(u.uT.value * 0.31) * 0.05 + k * px * 0.9, base0.y + Math.sin(u.uT.value * 0.43) * 0.04 - k * py * 0.4, base0.z - f.kick * 0.07 * (1 - k) + e * 9); cam.updateMatrixWorld(); }
+    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; lens.uniforms.uDim.value = dim; lens.uniforms.uT.value = u.uT.value; lens.uniforms.uW.value = reduce || calm ? 0 : u.uTrip.value * u.uDream.value; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
     if (!probed) { probed = true; probe(); } composer.render(dt);
     slow = dt > 0.024 ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && quality > 0.55 && !hq) { quality -= 0.15; slow = 0; relayout(); } // keep weak phones smooth
   }
@@ -243,5 +253,5 @@ export function makeWorld(canvas, reduce) {
   }
   /** 'space' is the original black hole; 'dream' is the eye over the chessboard. */
   function setTheme(name) { const d = name !== 'space'; sky.material = d ? skyDream : skySpace; for (const m of dream) m.visible = d; for (const m of space) m.visible = !d; u.uDream.value = d ? 1 : 0; shafts.uniforms.uCol.value.set(...(d ? [1.15, 0.75, 0.5] : [0.45, 0.75, 1.2])); probed = false; }
-  return { setTheme, setMood: (i) => { mood = MOODS[i] || MOODS[0]; }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
+  return { setTheme, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
 }
