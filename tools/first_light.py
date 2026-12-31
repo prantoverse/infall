@@ -1,122 +1,98 @@
 #!/usr/bin/env python3
-"""The synth behind songs/horizon.mp3 (First Light): an original psychedelic track, made from maths. Needs numpy, scipy, ffmpeg.
-The melody (hookA, hookB) must match the one in song.js, because the cubes follow it."""
+"""The synth behind songs/horizon.mp3 (First Light): an original slow psychedelic rock piece, made from maths. Needs numpy, scipy, ffmpeg.
+The grid is 124 BPM but the band plays half-time. The guitar line (A, H) must match hookA and hookB in song.js: the cubes follow it."""
 import numpy as np, subprocess, pathlib
 from scipy.signal import lfilter, fftconvolve, butter, sosfilt
-SR = 44100; BPM = 124; B = 60 / BPM; S = B / 4; BARS = 32; N = int((BARS * 4 * B + 2.5) * SR); rng = np.random.default_rng(7)
-A = [76,0,77,76,0,73,0,74,0,76,74,73,0,70,0,69]; H = [81,0,82,81,0,79,0,81,85,0,82,81,79,0,77,76]
-hz = lambda m: 440 * 2 ** ((m - 69) / 12)
+SR = 44100; B = 60 / 124; S = B / 4; BARS = 32; N = int((BARS * 4 * B + 2.5) * SR); rng = np.random.default_rng(11); tt = np.arange(N) / SR
+A = [74,0,0,77,0,0,76,0,72,0,0,74,0,0,69,0]; H = [81,0,0,79,0,0,77,0,76,0,0,77,0,0,74,72]
+A2 = [69,0,0,72,0,0,74,0,76,0,0,74,0,0,72,0]; H2 = [77,0,0,76,0,0,74,0,72,0,0,74,0,0,69,67] # answers: same rhythm, other notes
+hz = lambda m: 440 * 2 ** ((np.asarray(m, float) - 69) / 12)
 sec = lambda b: 'intro' if b < 4 else 'A' if b < 12 else 'B' if b < 20 else 'break' if b < 24 else 'C' if b < 31 else 'end'
-hook = lambda b: H if sec(b) in 'BC' and b % 4 != 3 else A
+hook = lambda b: (H2 if b % 4 == 1 else H) if sec(b) in ('B', 'C') and b % 4 != 3 else A2 if b % 2 and sec(b) != 'intro' else A
+flt = lambda x, f, kind, o=2: sosfilt(butter(o, f, kind, fs=SR, output='sos'), x, axis=0)
 bus = lambda: np.zeros((N, 2))
 def add(b, x, t, g=1.0, pan=0.0):
-    i = int(round(t * SR)); x = x[:max(0, N - i)]
-    if i < 0: x = x[-i:]; i = 0
-    b[i:i+len(x), 0] += x * g * np.cos((pan + 1) * np.pi / 4) * 1.414; b[i:i+len(x), 1] += x * g * np.sin((pan + 1) * np.pi / 4) * 1.414
-def string(f, d, bright=1.0, bend=0.0, vib=0.0, buzz=1.0):
-    """Plucked string with a curved bridge: overtones bloom one after another, which is the sitar and tanpura shimmer."""
-    n = int(d * SR); t = np.arange(n) / SR; p = f * 2 ** ((bend * np.exp(-t / 0.045) + vib * np.sin(2*np.pi*5.4*t) * np.clip(t*4-.5, 0, 1)) / 12); ph = 2*np.pi*np.cumsum(p) / SR; y = np.zeros(n)
-    for k in range(1, int(min(34, 11000 / f)) + 1):
-        c = 0.05 * k * buzz * 0.55; bloom = np.exp(-((t - c * .35) ** 2) / (2 * (0.05 + 0.02 * k) ** 2)) * 1.5 + np.exp(-t * (1.1 + .16 * k)); y += np.sin(ph * k * (1 + .00006 * k * k) + k) * bloom * np.exp(-t * (.8 + .05 * k)) / k ** (1.25 - .35 * bright)
-    return y * np.minimum(1, t / .0015) * np.minimum(1, (d - t) / .03) * .32
-mem = {}
-def st(*a, **k): key = (a, tuple(k.items())); mem.setdefault(key, None); mem[key] = string(*a, **k) if mem[key] is None else mem[key]; return mem[key]
-def pluck(*a, **k): x = st(*a, **k); return x*np.exp(-np.arange(len(x))/SR*2.6) # shorter, so the melody stays clear
-def sweep(x, fc, q):
-    """Resonant low-pass whose cutoff moves: the acid sound. fc is an array of cutoffs."""
-    y = np.empty_like(x); z = np.zeros(2); z2 = np.zeros(2); M = 64
-    for i in range(0, len(x), M):
-        w = 2*np.pi*min(fc[i], 15000)/SR; al = np.sin(w)/(2*q); c = np.cos(w); a0 = 1+al; b = np.array([(1-c)/2, 1-c, (1-c)/2])/a0; a = [1, -2*c/a0, (1-al)/a0]
-        s, z = lfilter(b, a, x[i:i+M], zi=z); y[i:i+M], z2 = lfilter(b, a, np.tanh(s*1.2), zi=z2) if q < 3 else (s, z2)
-    return y
-def noise(d, lo, hi, dec): n = int(d*SR); return sosfilt(butter(2, [lo, min(hi, 20000)], 'bandpass', fs=SR, output='sos'), rng.standard_normal(n)) * np.exp(-np.arange(n)/SR/dec)
-def kick(): t = np.arange(int(.32*SR))/SR; return np.sin(2*np.pi*(46*t + 118*.028*(1-np.exp(-t/.028)))) * np.exp(-t/.13) * np.minimum(1, t/.001) + .25*noise(.32, 1500, 6000, .004)
-def tabla(f, d=.3, slide=0.): t = np.arange(int(d*SR))/SR; p = 2*np.pi*np.cumsum(f*(1 + slide*(1-np.exp(-t/.07))))/SR; return (np.sin(p) + .5*np.sin(p*2.01)*np.exp(-t/.05) + .3*np.sin(p*3.02)*np.exp(-t/.03)) * np.exp(-t/(d*.32)) * np.minimum(1, t/.001)
-def clap():
-    y = np.zeros(int(.2*SR))
-    for k in (0, .011, .023): x = noise(.16, 900, 5200, .05); i = int(k*SR); y[i:i+len(x)] += x
-    return y
-K, CL, HT, OH = kick(), clap(), noise(.06, 7000, 15000, .012), noise(.22, 6000, 14000, .07)
-DHA, NA, GE = tabla(98, .4, .35), tabla(415, .2), tabla(74, .45, .6)
-dr, ld, dl, pd_, bs, fx = bus(), bus(), bus(), bus(), bus(), bus()
-tt = np.arange(N)/SR
+    i = int(round(t * SR)); x = x[:max(0, N - i)]; b[i:i+len(x), 0] += x*g*np.cos((pan+1)*np.pi/4)*1.414; b[i:i+len(x), 1] += x*g*np.sin((pan+1)*np.pi/4)*1.414
+def ease(n, a, r): t = np.arange(n)/SR; return np.minimum(1, t/a) * np.minimum(1, t[::-1]/r)
+# two bars to a chord: D minor 9, B-flat major 7, G minor 9, A suspended
+CH = [([50, 57, 60, 64, 65], 38), ([53, 57, 58, 62, 65], 34), ([50, 55, 58, 62, 69], 31), ([52, 57, 62, 64, 69], 33)]
+chord = lambda b: CH[0] if sec(b) in ('intro', 'end') else CH[(b // 2) % 4]
+dr, gt, og, pd_, bs, fx = (bus() for _ in range(6))
+# --- drums: soft, roomy, behind the beat
+def tone(f0, f1, d, k, sweep=.03): t = np.arange(int(d*SR))/SR; return np.sin(2*np.pi*(f1*t + (f0-f1)*sweep*(1-np.exp(-t/sweep))))*np.exp(-t/k)*np.minimum(1, t/.002)
+def hiss(d, lo, hi, k): n = int(d*SR); return flt(rng.standard_normal(n), [lo, hi], 'bandpass')*np.exp(-np.arange(n)/SR/k)
+KICK, HEART = tone(110, 48, .4, .13), tone(62, 40, .4, .10); SN = tone(230, 178, .3, .07)*.7; SN = SN + hiss(.3, 900, 7500, .085)*.75
+RIDE = hiss(.9, 5200, 13000, .28)*.5 + sum(np.sin(2*np.pi*f*np.arange(int(.9*SR))/SR) for f in (3170, 4230, 5310))*np.exp(-np.arange(int(.9*SR))/SR/.16)*.03; HAT = hiss(.08, 7000, 14000, .02); CR = hiss(3, 2500, 13000, .9)
+TOM = [tone(f*1.5, f, .5, .17, .05) for f in (196, 147, 110, 82)]
 for bar in range(BARS):
     t0, s = bar*4*B, sec(bar)
-    # tanpura: Sa Sa Pa, forever
-    for i, m in enumerate([52, 57, 57, 45]):
-        for k in range(1): add(dl, st(hz(m), 3.4, .8, buzz=1.6), t0 + i*B, .34 if s != 'C' else .22, [-.6, .5, -.3, .2][i])
-    if s == 'end':
-        add(dr, K, t0); add(dr, CL, t0, .4)
-        for m, p in ((45, 0), (57, -.5), (64, .5), (69, -.2), (73, .3), (76, 0)): add(ld, string(hz(m), 3.2, .9, buzz=1.8), t0, .8, p)
-        continue
-    if s not in ('break',):
-        for i in range(4): add(dr, K, t0 + i*B, .95)
-    else: add(dr, K, t0, .8); add(dr, GE, t0 + 2.5*B, .5)
-    if s in 'ABC':
-        for i in (1, 3): add(dr, CL, t0 + i*B, .34, .1)
-        for i in range(16): add(dr, OH if i % 4 == 2 else HT, t0 + i*S, .34 if i % 4 == 2 else .2 + .06*(i % 2), .55*np.sin(bar*4 + i*.8))
-    if s != 'intro' or bar > 1:
-        for i, d, g in [(0, DHA, .6), (3, NA, .32), (6, NA, .4), (7, NA, .25), (8, GE, .55), (10, DHA, .4), (11, NA, .28), (13, NA, .34), (14, NA, .4)]: add(dr, d, t0 + i*S, g*(1.1 if s == 'break' else .85), .4 if d is NA else -.25)
+    if s in ('intro', 'break'):
+        for h in (0, 2): add(dr, HEART, t0 + h*B, .75); add(dr, HEART, t0 + h*B + .62*B, .5)
         if bar % 4 == 3:
-            for i in range(8): add(dr, NA if i % 3 else DHA, t0 + (12 + i*.5)*S, .22 + .03*i, .5 - i*.12)
-    # lead: sitar on the melody; the notes the cubes follow
-    if s != 'intro' or bar > 1:
-        for i, m in enumerate(hook(bar)):
-            if m: add(ld, pluck(hz(m), 1.1, 1.0, bend=-1.0 if i % 8 == 0 else -.35, vib=.18 if i % 4 == 0 else 0, buzz=1.2), t0 + i*S, .9 if s != 'intro' else .55, .25*np.sin(i))
-            if m and s == 'C': add(ld, pluck(hz(m-12), .7, 1.0, bend=.5, buzz=.7), t0 + i*S, .5, -.35)
-    # a flute-like tape organ answers in B and C
-    if s in 'BC' and bar % 2 == 1:
-        for i, m, d in [(4, 81, 3), (7, 82, 1), (8, 79, 4), (12, 77, 4)]:
-            t = np.arange(int(d*S*1.15*SR))/SR; p = 2*np.pi*hz(m)*t + .5*np.sin(2*np.pi*5.7*t)*np.clip(t*5, 0, 1); add(pd_, (np.sin(p) + .22*np.sin(2*p) + .08*np.sin(3*p)) * np.minimum(1, t/.04)*np.minimum(1, (t[-1]-t)/.05), t0 + i*S, .16, .5*(-1)**i)
-    # backwards strings pull you into each new section
-    if sec(bar + 1) != s:
-        r = string(hz(69), 4*B, 1, buzz=2)[::-1]*np.linspace(0, 1, int(4*B*SR))**2; add(fx, r, t0, .9, -.4); add(fx, string(hz(73), 4*B, 1, buzz=2)[::-1]*np.linspace(0, 1, int(4*B*SR))**2, t0, .7, .4); add(fx, (noise(4*B, 500, 9000, 99)*np.linspace(0, 1, int(4*B*SR))**3), t0, .12)
-        add(fx, noise(2.2, 3000, 14000, .7), (bar+1)*4*B, .22)
-# acid bass, one long line so the filter can breathe
-root = lambda b: [33, 33, 34, 31][b % 4]; f = np.zeros(N); gate = np.zeros(N); acc = np.zeros(N)
+            for i, k in enumerate([0, 0, 1, 1, 2, 2, 3, 3]): add(dr, TOM[k], t0 + (2 + i*.25)*B, .3 + .04*i, -.6 + k*.4)
+        continue
+    if s == 'end': add(dr, KICK, t0, .8); add(dr, CR, t0, .28); continue
+    for q, g in ((0, .85), (1.75, .4), (2.5, .5)) if bar % 2 else ((0, .85), (2.75, .45)): add(dr, KICK, t0 + q*B, g)
+    add(dr, SN, t0 + 2*B + .006, .5 if s == 'A' else .62, .05)
+    for i in range(4): add(dr, RIDE if s != 'A' else HAT, t0 + i*B + .004, .26 if i % 2 == 0 else .18, .35)
+    if s != 'A':
+        for i in range(4): add(dr, HAT, t0 + (i + .5)*B + .008, .12, .3)
+    if bar % 4 == 3:
+        for i, k in enumerate([0, 1, 1, 2, 3]): add(dr, TOM[k], t0 + (2.75 + i*.25)*B, .42, -.6 + k*.4)
+    if sec(bar - 1) != s: add(dr, CR, t0, .3, -.2)
+# --- guitar: a sustained string with pick, bends and slow vibrato, through a warm amp
+def guitar(m, d, bend, drive):
+    n = int((d + .12)*SR); t = np.arange(n)/SR; p = hz(m + bend*np.exp(-t/.075) + .16*np.sin(2*np.pi*4.6*t)*np.clip((t - .22)*3, 0, 1)); ph = 2*np.pi*np.cumsum(p)/SR; y = np.zeros(n)
+    for k in range(1, 15): y += np.sin(ph*k + .3*k)*np.exp(-t*(.55 + .55*k))/k**1.15*abs(np.sin(np.pi*k*.21))*2
+    y += hiss(n/SR, 1800, 5000, .006)*.12; return np.tanh(y*drive)/drive**.55*ease(n, .004, .1)
 for bar in range(BARS):
-    s = sec(bar)
-    if s in ('intro', 'end'): continue
-    for i in range(16):
-        if s == 'break' and i % 8: continue
-        on = [1,0,1,1,0,1,1,0,1,0,1,1,0,1,0,1][i] or s == 'break'; a = int((bar*4*B + i*S)*SR); L = int(S*SR*(6 if s == 'break' else .92)); m = root(bar) + [0,0,12,0,0,0,12,0,0,0,1,12,0,7,0,12][i]*(s != 'break'); f[a:a+int(S*SR*(8 if s == 'break' else 1))+2] = hz(m)
-        if on: e = np.exp(-np.arange(L)/SR/(.9 if s == 'break' else .12)); e *= np.minimum(1, np.arange(L)[::-1]/300)*np.minimum(1, np.arange(L)/60); gate[a:a+L] = np.maximum(gate[a:a+L], e[:N-a]); acc[a:a+L] = e[:N-a]*(1.6 if i % 4 == 3 else 1)
-f = np.where(f == 0, hz(33), f); f = lfilter([.0025], [1, -.9975], f - f[0]) + f[0]; saw = 2*((np.cumsum(f)/SR) % 1) - 1; lfo = .5 + .5*np.sin(2*np.pi*tt/(16*B) - 1.3)
-b = sweep(saw*gate, 120 + (500 + 1900*lfo)*acc, 6.5); sub = np.sin(2*np.pi*np.cumsum(f)/SR)*gate; bs += (np.tanh(b*1.5)*.34 + sub*.42)[:, None]
-# phasing pad: A, A, B-flat over A, G minor over A
-ch = [[57, 61, 64, 69], [57, 61, 67, 69], [58, 62, 65, 69], [55, 58, 62, 69]]
-for side in (0, 1):
+    s, h = sec(bar), hook(bar)
+    if s == 'end': add(gt, guitar(74, 3.6, -2, 1.6), bar*4*B, .55); add(gt, guitar(69, 3.6, 0, 1.2), bar*4*B, .3, -.3); continue
+    if bar < 2: continue
+    on = [i for i, m in enumerate(h) if m] + [16]; g = {'intro': .4, 'A': .62, 'B': .68, 'break': .55, 'C': .74}[s]
+    for a, z in zip(on, on[1:]): add(gt, guitar(h[a], (z - a)*S, -2 if a == 0 and bar % 2 == 0 else -.6 if a % 3 == 0 else 0, 3.4 if s == 'C' else 1.1), bar*4*B + a*S, g, .12)
+    if s == 'C': # a second guitar sings a third below
+        for a, z in zip(on, on[1:]): add(gt, guitar({81: 77, 79: 76, 77: 74, 76: 72, 74: 70 if chord(bar)[1] in (34, 31) else 69, 72: 69, 69: 65, 67: 64}[h[a]], (z - a)*S, -.4, 2.6), bar*4*B + a*S, .3, -.5)
+# --- organ through a turning speaker, and string-machine pads
+for bar in range(BARS):
+    s, (notes, root) = sec(bar), chord(bar); n = min(int(4*B*SR*1.06), N - int(bar*4*B*SR)); t = np.arange(n)/SR + bar*4*B; e = ease(n, .09, .16); y = np.zeros(n)
+    for m in notes:
+        for r, a in ((.5, .5), (1, 1), (1.5, .45), (2, .4), (3, .16), (4, .1)): y += np.sin(2*np.pi*hz(m)*r*t + r)*a
+    lv = {'intro': .25, 'A': .5, 'B': .75, 'break': .7, 'C': 1, 'end': .8}[s]; rate = 6.3 if s in ('C', 'B') and bar % 4 > 1 else .85
+    y = np.tanh(y*.22)*e*lv*.2; add(og, y*(1 + .32*np.sin(2*np.pi*rate*t)), bar*4*B, 1, -.45); add(og, y*(1 + .32*np.sin(2*np.pi*rate*t + 2)), bar*4*B, 1, .45)
+for c in (0, 1):
     p = np.zeros(N)
     for bar in range(BARS):
-        a = int(bar*4*B*SR); n = min(int(4*B*SR*1.12), N-a); t = np.arange(n)/SR; e = np.minimum(1, t/.35)*np.clip((t[-1]-t)/.4, 0, 1); g = {'intro': .7, 'A': .55, 'B': .65, 'break': .9, 'C': .8, 'end': 1}[sec(bar)]
-        for m in ch[bar % 4 if sec(bar) != 'end' else 0]:
-            for det in (-.09, .07): w = hz(m + det*(1 if side else -1) + .0)*(1 + .0022*np.sin(2*np.pi*.63*(t + bar*4*B) + side)); p[a:a+n] += (2*((np.cumsum(w)/SR + rng.random()) % 1) - 1)*e*g
-    p = sosfilt(butter(2, [160, 2600], 'bandpass', fs=SR, output='sos'), p); out = p.copy()
-    for k in range(4): # moving notches
-        M = 256; y = np.empty(N); z = np.zeros(1); x = out
-        for i in range(0, N, M): c = np.tan(np.pi*(350 + 1500*(.5 + .5*np.sin(2*np.pi*.11*i/SR + side*1.4)))*(1 + .7*k)/SR); c = (c-1)/(c+1); y[i:i+M], z = lfilter([c, 1], [1, c], x[i:i+M], zi=z)
+        a = int(bar*4*B*SR); n = min(int(4*B*SR*1.3), N - a); g = {'intro': 1, 'A': .6, 'B': .7, 'break': 1.1, 'C': .85, 'end': 1}[sec(bar)]; t = np.arange(n)/SR
+        for m in chord(bar)[0] + [chord(bar)[0][1] + 12]:
+            for det in (-.07, .06): p[a:a+n] += (2*((hz(m + det*(1 - 2*c))*(t + .0009*np.sin(2*np.pi*.7*(t + bar*4*B) + c*2)/1) + rng.random()) % 1) - 1)*ease(n, .5, .55)*g
+    lo, hi = flt(p, 700, 'lowpass'), flt(p, 2300, 'lowpass'); w = .5 - .5*np.cos(2*np.pi*tt/(16*B)); out = x = lo*(1 - .6*w) + hi*.6*w
+    for k in range(4):
+        y = np.empty(N); z = np.zeros(1)
+        for i in range(0, N, 256): q = np.tan(np.pi*(300 + 900*(.5 + .5*np.sin(2*np.pi*.07*i/SR + c)))*(1 + .6*k)/SR); q = (q-1)/(q+1); y[i:i+256], z = lfilter([q, 1], [1, q], out[i:i+256], zi=z)
         out = y
-    pd_[:, side] += (p + out)*.02
-# echoes that bounce, and a very large room
-def echo(x, d, fb, taps=7):
-    y = np.zeros_like(x); n = int(d*SR); src = sosfilt(butter(1, [300, 4200], 'bandpass', fs=SR, output='sos'), x.mean(1))
-    for k in range(1, taps): y[n*k:, k % 2] += src[:N-n*k]*fb**k; y[n*k:, 1 - k % 2] += src[:N-n*k]*fb**k*.25
-    return y
-ir_t = np.arange(int(3.4*SR))/SR; ir = np.stack([sosfilt(butter(1, [220, 5200], 'bandpass', fs=SR, output='sos'), rng.standard_normal(len(ir_t))*np.exp(-ir_t/.75)) for _ in range(2)], 1); ir /= np.sqrt((ir**2).sum(0))
-rev = lambda x: np.stack([fftconvolve(x[:, c], ir[:, c])[:N] for c in range(2)], 1)
-ld *= .8; ld2 = ld*.62 + echo(ld, 3*S, .5)*.24; send = ld*.3 + dl*.25 + pd_*.6 + fx*.7 + dr*.06
-duck = np.ones(N)
+    pd_[:, c] += (x + out)*.024
+# --- round, patient bass
 for bar in range(BARS):
-    if sec(bar) in ('A', 'B', 'C', 'intro'):
-        for i in range(4): a = int((bar*4 + i)*B*SR); L = int(.24*SR); duck[a:a+L] = np.minimum(duck[a:a+L], .45 + .55*np.linspace(0, 1, L)**.7)
-bed = (dl*.3 + pd_ + fx*.45 + rev(send)*.3)*duck[:, None]
-# the bed drifts around your head, and swims through a flanger in the break
-pan = .22*np.sin(2*np.pi*tt/(8*B)); bed = np.stack([bed[:, 0]*(1-pan) + bed[:, 1]*.12, bed[:, 1]*(1+pan) + bed[:, 0]*.12], 1)
-w = np.zeros(N); a, z = int(20*4*B*SR), int(24*4*B*SR); w[a:z] = np.minimum(1, np.minimum(np.arange(z-a), np.arange(z-a)[::-1])/(SR*.4)); dly = (.0012 + .0035*(.5 + .5*np.sin(2*np.pi*tt*.17)))*SR
-mix = bed + ld2*.95 + bs*np.maximum(duck, .6)[:, None]
-for c in (0, 1): mix[:, c] += w*.75*np.interp(np.arange(N) - dly, np.arange(N), mix[:, c])
-mix += dr*.95; mix = sosfilt(butter(2, 28, 'highpass', fs=SR, output='sos'), mix, axis=0)
-lev = np.sqrt(np.convolve((mix**2).mean(1), np.ones(SR//5)/(SR//5), 'same')) + 1e-6; mix *= (np.minimum(1.25, (np.percentile(lev, 85)/lev)**.12))[:, None]
-mix = np.tanh(mix/np.percentile(abs(mix), 99.9)*.8); end = int(1.6*SR); mix[-end:] *= np.linspace(1, 0, end)[:, None]**1.4; mix *= min(.89/abs(mix).max(), .1/np.sqrt((mix**2).mean()))
+    s, r = sec(bar), chord(bar)[1]
+    pat = [(0, 16, 0)] if s in ('intro', 'break', 'end') else [(0, 5, 0), (6, 1.8, 12), (8, 5, 0), (14, 1.8, 7)] if bar % 2 == 0 else [(0, 5, 0), (7, 1, 7), (8, 4, 0), (12, 1.8, 10), (14, 1.8, 12)]
+    for i, d, o in pat:
+        if s == 'intro' and bar < 2: continue
+        n = int(d*S*SR); t = np.arange(n)/SR; f = hz(r + o)*(1 - .02*np.exp(-t/.03)); ph = 2*np.pi*np.cumsum(f)/SR; add(bs, (np.sin(ph) + .42*np.sin(2*ph)*np.exp(-t/.5) + .18*np.sin(3*ph)*np.exp(-t/.25))*np.exp(-t/1.5)*ease(n, .008, .04), bar*4*B + i*S, .3 if len(pat) > 1 else .24)
+# --- air: wind, and backwards guitar that pulls you into each section
+wind = flt(rng.standard_normal((N, 2)), [250, 1400], 'bandpass')*(.5 + .5*np.sin(2*np.pi*tt*.09 + 4))[:, None]; amt = np.interp(tt/(4*B), [0, 3.5, 5, 19, 21, 23, 24, 31, 32], [1, .8, .1, .1, .8, .8, .1, .2, 1]); fx += wind*amt[:, None]*.035
+for bar in (3, 11, 19, 23): n = int(4*B*SR); r = sum(guitar(m, 4*B - .12, 0, 1.4)[:n] for m in (74, 77, 81))[::-1]; add(fx, r*np.linspace(0, 1, len(r))**2.2, bar*4*B, .2, .3 - .6*(bar % 2))
+# --- space
+def echo(x, d, fb, k0=8):
+    y = np.zeros_like(x); src = x.mean(1); n = int(d*SR)
+    for k in range(1, k0): src = flt(src, 3800 - 280*k, 'lowpass', 1); y[n*k:, k % 2] += src[:N-n*k]*fb**k; y[n*k:, 1 - k % 2] += src[:N-n*k]*fb**k*.35
+    return y
+it = np.arange(int(4.2*SR))/SR; ir = flt(rng.standard_normal((len(it), 2))*np.exp(-it/.95)[:, None], [180, 4200], 'bandpass', 1); ir = np.vstack([np.zeros((int(.028*SR), 2)), ir]); ir /= np.sqrt((ir**2).sum(0))
+rev = lambda x: np.stack([fftconvolve(x[:, c], ir[:, c])[:N] for c in range(2)], 1)
+gt = flt(flt(gt, 5200, 'lowpass', 1), 180, 'highpass', 1); wet = echo(gt, 3*S, .52); send = gt*.6 + wet*.45 + og*.35 + pd_*.35 + fx*.8 + flt(dr, 260, 'highpass', 1)*.2
+dr *= 1.35; bs *= .8; og *= 1.7; pd_ *= 3; gt *= .5; wet *= .75; send = gt*.6 + wet*.5 + og*.3 + pd_*.3 + fx*.8 + flt(dr, 260, 'highpass', 1)*.22
+mix = dr*.62 + bs*.95 + og*.62 + pd_*.8 + gt*.72 + wet*.5 + fx*.8 + rev(send)*.42
+mix = flt(mix, 28, 'highpass'); mix = np.tanh(mix/np.percentile(abs(mix), 99.9)*.72); e = int(2*SR); mix[-e:] *= (np.linspace(1, 0, e)**1.3)[:, None]; mix *= min(.89/abs(mix).max(), .105/np.sqrt((mix**2).mean()))
 out = pathlib.Path(__file__).parent.parent/'songs'/'horizon.mp3'
-subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '192k', str(out)], input=mix.astype(np.float32).tobytes(), check=True); print('wrote', out, round(N/SR, 2), 's')
+subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'f32le', '-ar', str(SR), '-ac', '2', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '192k', str(out)], input=mix.astype(np.float32).tobytes(), check=True); print('wrote', out.name, round(N/SR, 2), 's')
+for k, v in dict(drums=dr*.62, bass=bs*.95, organ=og*.62, pads=pd_*.8, guitar=gt*.72, echo=wet*.5, room=rev(send)*.42).items(): print(k, round(20*np.log10(np.sqrt((v[int(8*4*B*SR):int(12*4*B*SR)]**2).mean()) + 1e-9), 1), round(20*np.log10(np.sqrt((v[int(26*4*B*SR):int(30*4*B*SR)]**2).mean()) + 1e-9), 1))
