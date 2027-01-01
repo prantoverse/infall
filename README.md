@@ -9,6 +9,8 @@ A browser rhythm game with three worlds: Space, Dream and Afterimage. Cubes fly 
 - **Camera play**: your forearms become the blades
 - **Chart it**: place your own cubes, or record them by swiping and tapping along
 
+- **Fits your device**: the loading scene flies through the heaviest worlds, times them, and picks Ultra, High, Medium or Low. Change it any time in Settings
+
 Songs and camera video are processed on your device and never uploaded.
 
 ## Run it

@@ -4,14 +4,18 @@ import { RenderPass } from './lib/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './lib/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './lib/postprocessing/OutputPass.js';
 import { ShaderPass } from './lib/postprocessing/ShaderPass.js';
+import { Pass, FullScreenQuad } from './lib/postprocessing/Pass.js';
 import { RoundedBoxGeometry } from './lib/geometries/RoundedBoxGeometry.js';
 import { makeTales } from './tales.js';
 
 export const SLASH = new THREE.Color(0.26, 0.12, 1.0), TAPC = new THREE.Color(1.0, 0.3, 0.05);
+/** Graphics levels. scale and cap set how many pixels are drawn, aa smooths edges, crowd is the share of scenery kept. */
+export const TIERS = { ultra: { scale: 1, cap: 2, aa: 4, crowd: 1 }, high: { scale: 0.85, cap: 1.5, aa: 4, crowd: 1 }, medium: { scale: 0.7, cap: 1.1, aa: 2, crowd: 0.75 }, low: { scale: 0.55, cap: 0.8, aa: 0, crowd: 0.55 } };
 export const HOLE_Z = -75, HOLE_R = 11;
 const NOISE = `
+uniform sampler2D uNz;
 float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
-float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return texture2D(uNz,(i+f+.5)/256.).r; }
 float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*vn(p); p=p*2.03+17.; a*=.5; } return s; }`;
 
 export function makeWorld(canvas, reduce) {
@@ -20,7 +24,9 @@ export function makeWorld(canvas, reduce) {
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
   const api = {}, space = [], dream = [], after = []; // things that belong to one world only
   const specNow = new Float32Array(32), specTex = new THREE.DataTexture(new Uint8Array(32), 32, 1, THREE.RedFormat); specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.unpackAlignment = 1; specTex.needsUpdate = true;
-  const u = { uT: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uKick: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uFlow: { value: 0 }, uOpen: { value: 0 }, uRip: { value: 9 }, uC2: { value: new THREE.Vector3(3, 0, 0.2) }, uSpec: { value: specTex }, uDream: { value: 1 }, uAft: { value: 0 }, uTrip: { value: 1 }, uBlink: { value: 0 }, uGlow: { value: 0 }, uAcc: { value: new THREE.Color(1, 1, 1) }, uTop: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uLow: { value: new THREE.Color() },
+  // smooth noise comes from a small texture: one lookup instead of four random numbers, many times per pixel
+  const noise = new THREE.DataTexture(Uint8Array.from({ length: 65536 }, () => Math.random() * 256), 256, 256, THREE.RedFormat); noise.wrapS = noise.wrapT = THREE.RepeatWrapping; noise.magFilter = noise.minFilter = THREE.LinearFilter; noise.unpackAlignment = 1; noise.needsUpdate = true;
+  const u = { uNz: { value: noise }, uT: { value: 0 }, uBass: { value: 0 }, uMid: { value: 0 }, uTreble: { value: 0 }, uKick: { value: 0 }, uFlash: { value: new THREE.Color(0, 0, 0) }, uFlow: { value: 0 }, uOpen: { value: 0 }, uRip: { value: 9 }, uC2: { value: new THREE.Vector3(3, 0, 0.2) }, uSpec: { value: specTex }, uDream: { value: 1 }, uAft: { value: 0 }, uTrip: { value: 1 }, uBlink: { value: 0 }, uGlow: { value: 0 }, uAcc: { value: new THREE.Color(1, 1, 1) }, uTop: { value: new THREE.Color() }, uMidC: { value: new THREE.Color() }, uLow: { value: new THREE.Color() },
     uW: { value: Array.from({ length: 5 }, () => new THREE.Vector4(99, 0, 0, 0)) }, uPix: { value: 1 } };
 
   // --- black hole, bent starlight, vertical jet
@@ -91,7 +97,7 @@ export function makeWorld(canvas, reduce) {
       c+=uFlash*glow*(.35+st)*uOpen;
       float d2=r2-R2; c+=mix(vec3(.45,.12,1.),vec3(1.,.45,.2),.5+.5*sin(atan(e.y,e.x)+uT*1.7))*(exp(-pow(d2/(R2*.09),2.))*1.5+exp(-max(d2,0.)*(5./R2)*.32)*.35)*(.45+1.4*uMid+uKick)*step(.001,uC2.z*uOpen); c*=smoothstep(R2*.97,R2*1.03,r2);
       c*=smoothstep(R-.012,R+.02,r); gl_FragColor=vec4(c,1.); }` });
-  sky.renderOrder = -10; sky.position.z = -0.5; hole.add(sky);
+  sky.renderOrder = 10; /* last of the solid things, so hidden sky is never painted */ sky.position.z = -0.5; hole.add(sky);
   // AFTERIMAGE's Void accretion disk
   { const N = 5000, pos = new Float32Array(N * 3), seed = new Float32Array(N); for (let i = 0; i < N; i++) { const r = 1.12 + Math.pow(Math.random(), 1.8) * 1.7, a = Math.random() * 6.283; pos.set([Math.cos(a) * r, (Math.random() - 0.5) * 0.05 * r, Math.sin(a) * r], i * 3); seed[i] = Math.random(); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
@@ -135,7 +141,7 @@ export function makeWorld(canvas, reduce) {
   // doors, arches, stairs, spheres and a crescent, adrift around the eye
   { const bx = (w, h, d, x = 0, y = 0, z = 0, ry = 0) => new THREE.BoxGeometry(w, h, d).rotateY(ry).translate(x, y, z).toNonIndexed();
     const join = (gs) => { const n = gs.reduce((a, g) => a + g.attributes.position.array.length, 0), p = new Float32Array(n), c = new Float32Array(n); let k = 0; for (const g of gs) { const a = g.attributes.position.array; p.set(a, k); const [r, G, b] = g.tint || [0.85, 0.74, 0.66]; for (let i = 0; i < a.length; i += 3) c.set([r, G, b], k + i); k += a.length; } const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aC', new THREE.BufferAttribute(c, 3)); return g; };
-    const dye = (g, t) => { g.tint = t; return g; }, ball = (t) => join([dye(new THREE.IcosahedronGeometry(0.8, 4).toNonIndexed(), t)]);
+    const dye = (g, t) => { g.tint = t; return g; }, ball = (t) => join([dye(new THREE.IcosahedronGeometry(0.8, 4), t)]);
     const arch = () => { const sh = new THREE.Shape(); sh.moveTo(-0.9, -1.2); sh.lineTo(-0.9, 1.2); sh.lineTo(0.9, 1.2); sh.lineTo(0.9, -1.2); sh.lineTo(0.5, -1.2); sh.lineTo(0.5, 0.3); sh.absarc(0, 0.3, 0.5, 0, Math.PI, false); sh.lineTo(-0.5, -1.2); const e = new THREE.ExtrudeGeometry(sh, { depth: 0.5, bevelEnabled: false, curveSegments: 14 }); e.translate(0, 0, -0.25); return join([e.index ? e.toNonIndexed() : e]); };
     const moon = () => { const sh = new THREE.Shape(); sh.absarc(0, 0, 1.1, 0.6, Math.PI * 2 - 0.6, false); sh.absarc(0.62, 0, 0.75, Math.PI * 2 - 0.98, 0.98, true); const e = new THREE.ExtrudeGeometry(sh, { depth: 0.22, bevelEnabled: false, curveSegments: 28 }); e.translate(0, 0, -0.11); return join([dye(e.index ? e.toNonIndexed() : e, [1, 0.72, 0.3])]); };
     const door = join([bx(0.14, 2.4, 0.2, -0.65), bx(0.14, 2.4, 0.2, 0.65), bx(1.44, 0.14, 0.2, 0, 1.2), dye(new THREE.BoxGeometry(1.1, 2.24, 0.07).translate(0.55, 0, 0).rotateY(-0.9).translate(-0.58, 0, 0).toNonIndexed(), [0.08, 0.42, 0.44])]);
@@ -256,12 +262,17 @@ export function makeWorld(canvas, reduce) {
   const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }));
   composer.addPass(new RenderPass(scene, cam)); const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.3, 0.6); composer.addPass(bloom); Object.assign(bloom.blendMaterial || {}, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   // light shafts: march each pixel toward the hole and gather the bright ring; cubes in between cast real gaps
-  const small = Math.min(innerWidth, innerHeight) < 600, shafts = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uH: { value: new THREE.Vector2(0.5, 0.5) }, uP: { value: 0.5 }, uCol: { value: new THREE.Vector3(1.15, 0.75, 0.5) }, uR: { value: new THREE.Vector2(1, 0.2) }, uT: { value: 0 } }, defines: { N: small ? 22 : 32 }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uH,uR; uniform vec3 uCol; uniform float uP,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-    void main(){ vec4 b=texture2D(tDiffuse,v); vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.)); float d=length((p-uH)*vec2(uR.x,1.))/uR.y; s+=max(c-.2,0.)*k*smoothstep(.8,.95,d)*smoothstep(1.5,1.1,d); k*=.965; p+=st; } gl_FragColor=vec4(b.rgb+s/float(N)*uP*uCol,b.a); }` });
-  composer.addPass(shafts); composer.addPass(new OutputPass());
-  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uCube: { value: 1 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform float uA,uS,uDim,uW,uT,uCube; uniform vec2 uPx; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+  const small = Math.min(innerWidth, innerHeight) < 600, shafts = new THREE.ShaderMaterial({ uniforms: { tDiffuse: { value: null }, uH: { value: new THREE.Vector2(0.5, 0.5) }, uP: { value: 0.5 }, uCol: { value: new THREE.Vector3(1.15, 0.75, 0.5) }, uR: { value: new THREE.Vector2(1, 0.2) }, uT: { value: 0 }, uPx: { value: new THREE.Vector2(1, 1) } }, defines: { N: small ? 14 : 20 }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uH,uR,uPx; uniform vec3 uCol; uniform float uP,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+    void main(){ vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.)); float d=length((p-uH)*vec2(uR.x,1.))/uR.y; s+=max(c-.2,0.)*k*smoothstep(.8,.95,d)*smoothstep(1.5,1.1,d); k*=.965; p+=st; }
+      float a=0.; for(int i=0;i<10;i++){ float w=float(i)*2.4+h(v*531.)*6.28, r=(5.+float(i)*2.6)/720.; a+=clamp(texture2D(tDiffuse,v+vec2(cos(w)/uR.x,sin(w))*r).a,0.,1.); } gl_FragColor=vec4(s/float(N)*uP*uCol,a*.1); }` });
+  /** Light shafts and the halo behind cubes are soft, so they are worked out at half size and laid over the picture. */
+  const soft = new (class extends Pass { constructor() { super(); this.needsSwap = false; this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }); this.draw = new FullScreenQuad(shafts); this.lay = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: { t: { value: this.rt.texture } }, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=vec4(position.xy,0.,1.); }', fragmentShader: 'uniform sampler2D t; varying vec2 v; void main(){ gl_FragColor=texture2D(t,v); }' })); }
+    setSize(w, h) { this.rt.setSize(Math.max(2, Math.ceil(w / 2)), Math.max(2, Math.ceil(h / 2))); }
+    render(r, write, read) { shafts.uniforms.tDiffuse.value = read.texture; r.setRenderTarget(this.rt); this.draw.render(r); r.setRenderTarget(read); const ac = r.autoClear; r.autoClear = false; this.lay.render(r); r.autoClear = ac; } })();
+  composer.addPass(soft); composer.addPass(new OutputPass());
+  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, tSoft: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uCube: { value: 1 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse,tSoft; uniform float uA,uS,uDim,uW,uT,uCube; uniform vec2 uPx; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
     float lu(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
     // smooths stair-steps along edges (after Timothy Lottes' FXAA)
     vec4 aa(vec2 q){ vec4 M=texture2D(tDiffuse,q); vec3 a=texture2D(tDiffuse,q+vec2(-1.,-1.)*uPx).rgb, b=texture2D(tDiffuse,q+vec2(1.,-1.)*uPx).rgb, c=texture2D(tDiffuse,q+vec2(-1.,1.)*uPx).rgb, e=texture2D(tDiffuse,q+vec2(1.,1.)*uPx).rgb; float A=lu(a),B=lu(b),C=lu(c),E=lu(e),m=lu(M.rgb),lo=min(m,min(min(A,B),min(C,E))),hi=max(m,max(max(A,B),max(C,E)));
@@ -270,15 +281,15 @@ export function makeWorld(canvas, reduce) {
       // colour fringes only toward the edges of the picture, and never on a cube
       vec2 o=d*(smoothstep(.16,.62,e0)*(.0045+uA*.004)+ed*.010)*(1.-cube); vec4 M=aa(q); vec3 c=M.rgb; vec4 cr=texture2D(tDiffuse,q+o), cb=texture2D(tDiffuse,q-o); float k=step(1e-5,dot(o,o)); c.r=mix(c.r,cr.r,k*(1.-cr.a*uCube)); c.b=mix(c.b,cb.b,k*(1.-cb.a*uCube));
       // a soft dark halo behind each cube lifts it off whatever is there
-      float h1=0.; for(int i=0;i<10;i++){ float a=float(i)*2.4+h(v*531.)*6.28, r=(5.+float(i)*2.6)*uPx.y*(720.*uPx.y>1.?1.:1./(720.*uPx.y)); h1+=clamp(texture2D(tDiffuse,v+vec2(cos(a)*uPx.x/uPx.y,sin(a))*r).a,0.,1.); } h1=smoothstep(0.,.8,h1*.1)*uCube;
+      float h1=smoothstep(0.,.8,texture2D(tSoft,v).a)*uCube;
       float g=lu(c); vec3 w=mix(vec3(g),c,1.04); w=mix(w,w*w*(3.-2.*w),.55); w*=mix(.93,1.,smoothstep(.0,.45,e0)); w*=mix(1.,smoothstep(.80,.24,length(d*vec2(1.,.92))),.92); w*=1.-.50*h1; // the world: contrast, vignette, halo
       vec3 f=mix(c,c*c*(3.-2.*c),.35); f=mix(vec3(lu(f)),f,1.14)*1.07; c=mix(w,f,cube); c*=uDim; c+=(h(v*917.+uS)-.5)*.018*(1.-cube); gl_FragColor=vec4(c,1.); }` });
-  composer.addPass(lens);
+  lens.uniforms.tSoft.value = soft.rt.texture; composer.addPass(lens);
 
   const v = new THREE.Vector3(); let probed = false;
-  const center = new THREE.Vector3(); let quality = 1, cap = 1, slow = 0, base0 = new THREE.Vector3(), look = new THREE.Vector3(0, 0, 0);
+  const center = new THREE.Vector3(); let tier = TIERS.high, quality = 1, cam2 = 1, slow = 0, onSlow = () => false, base0 = new THREE.Vector3(), look = new THREE.Vector3(0, 0, 0);
   function layout(W, H, edH, need) {
-    const pr = Math.min(devicePixelRatio || 1, 1.75) * Math.min(quality, cap); renderer.setPixelRatio(pr); renderer.setSize(W, H, false); composer.setPixelRatio(pr); composer.setSize(W, H); lens.uniforms.uPx.value.set(1 / (W * pr), 1 / (H * pr)); bloom.setSize(W * pr / 2, H * pr / 2); u.uPix.value = pr * H / 720;
+    const pr = Math.min((devicePixelRatio || 1) * tier.scale, tier.cap) * quality * cam2; renderer.setPixelRatio(pr); renderer.setSize(W, H, false); composer.setPixelRatio(pr); composer.setSize(W, H); lens.uniforms.uPx.value.set(1 / (W * pr), 1 / (H * pr)); bloom.setSize(W * pr / 2, H * pr / 2); u.uPix.value = pr * H / 720;
     cam.aspect = W / H; base0.set(0, 0.55, need); cam.position.copy(base0); cam.rotation.set(0, 0, 0); cam.lookAt(look); if (edH) cam.setViewOffset(W, H, 0, edH / 2, W, H); else cam.clearViewOffset(); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     const s = (need - HOLE_Z) / need, aim = 0.35; center.set(0, base0.y + (aim - base0.y) * s, HOLE_Z); hole.position.copy(center);
   }
@@ -300,27 +311,29 @@ export function makeWorld(canvas, reduce) {
     for (const w of u.uW.value) { w.x += dt * 95; w.z *= Math.exp(-dt * 0.9); if (w.x > 20) w.z = 0; }
     flash.multiplyScalar(Math.exp(-dt * 6)); u.uFlash.value.copy(flash); flashLight.intensity *= Math.exp(-dt * 9);
     for (let i = 0; i < SN; i++) { if (sp.l[i] <= 0) continue; const j = i * 3; sp.l[i] -= dt * 1.7; const k = Math.max(0, sp.l[i]); sp.v[j + 1] -= 9 * dt; for (let q = 0; q < 3; q++) { sp.p[j + q] += sp.v[j + q] * dt; sp.c[j + q] = base[j + q] * k * k; } if (k <= 0) sp.p[j] = 999; }
-    sg.attributes.position.needsUpdate = sg.attributes.color.needsUpdate = true;
+    { const live = sp.l.some((x) => x > 0); if (live || sp.on) sg.attributes.position.needsUpdate = sg.attributes.color.needsUpdate = true; sparks.visible = live || sp.on; sp.on = live; }
     for (let i = flares.length - 1; i >= 0; i--) { const m = flares[i], d = m.userData; d.t += dt / 0.2; const k = 1 - d.t; if (k <= 0) { scene.remove(m); m.material.dispose(); if (d.tap) m.geometry.dispose(); flares.splice(i, 1); continue; } m.material.opacity = k * k; if (d.tap) m.scale.setScalar(0.5 + (1 - k * k) * 1.5); else m.scale.set(2.2 + (1 - k) * 4, 0.09 * k, 1); }
     if (!reduce) { const k = calm ? 1 : 0, e = intro * intro * (3 - 2 * intro); cam.position.set(Math.sin(u.uT.value * 0.31) * 0.05 + k * px * 0.9, base0.y + Math.sin(u.uT.value * 0.43) * 0.04 - k * py * 0.4, base0.z - f.kick * 0.07 * (1 - k) + e * 9); cam.updateMatrixWorld(); }
-    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; lens.uniforms.uDim.value = dim; lens.uniforms.uT.value = u.uT.value; lens.uniforms.uW.value = reduce || calm ? 0 : u.uTrip.value * u.uDream.value; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = (name === 'tale' ? 0.12 : 1) * open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
+    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; lens.uniforms.uDim.value = dim; lens.uniforms.uT.value = u.uT.value; lens.uniforms.uW.value = reduce || calm ? 0 : u.uTrip.value * u.uDream.value; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = (name === 'tale' ? 0.12 : 1) * open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7;
     if (!probed) { probed = true; probe(); } composer.render(dt);
-    slow = dt > 0.024 ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && quality > 0.55 && !hq) { quality -= 0.15; slow = 0; relayout(); } // keep weak phones smooth
+    slow = dt > (calm ? 0.05 : 0.024) ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && !hq) { slow = 0; if (!onSlow() && quality > 0.7) { quality -= 0.15; relayout(); } } // keep weak phones smooth
   }
   /** Build every material's program ahead of time so the first cube, cut and shockwave do not stutter. */
   function warm() {
     const g = new THREE.Group(); for (const t of [false, true]) g.add(cube(t), half(t, 1), half(t, -1), guide(t)); g.add(new THREE.Mesh(UNIT, new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, blending: THREE.AdditiveBlending }))); g.position.set(0, 0, -300); scene.add(g);
-    const end = () => scene.remove(g); renderer.compileAsync ? renderer.compileAsync(scene, cam).then(end, end) : (renderer.compile(scene, cam), end());
+    tales.all(); scenery(); for (const m of [skyDream, skySpace, skyAfter, tales.sky]) g.add(new THREE.Mesh(UNIT, m));
+    const end = () => { scene.remove(g); }; if (renderer.compileAsync) return Promise.race([renderer.compileAsync(scene, cam), new Promise((r) => setTimeout(r, 5000))]).then(end, end); renderer.compile(scene, cam); end(); return Promise.resolve();
   }
   /** 'space' is the original black hole; 'dream' is the eye over the chessboard; 'after' is the triangle between two cities. */
   let name = 'dream';
   function setTheme(n) {
-    name = n; bloom.strength = n === 'tale' ? 0.26 : 0.42; sky.material = n === 'tale' ? tales.sky : n === 'space' ? skySpace : n === 'after' ? skyAfter : skyDream; for (const m of [...dream, ...space, ...after]) m.visible = (n === 'tale' ? space.slice(0, 1) : n === 'space' ? space : n === 'after' ? after : dream).includes(m); if (n !== 'tale') tales.show(''); u.uAft.value = n === 'after' ? 1 : 0;
+    name = n; slow = 0; bloom.strength = n === 'tale' ? 0.26 : 0.42; sky.material = n === 'tale' ? tales.sky : n === 'space' ? skySpace : n === 'after' ? skyAfter : skyDream; for (const m of [...dream, ...space, ...after]) m.visible = (n === 'tale' ? space.slice(0, 1) : n === 'space' ? space : n === 'after' ? after : dream).includes(m); if (n !== 'tale') tales.show(''); u.uAft.value = n === 'after' ? 1 : 0;
     u.uDream.value = n === 'dream' ? 1 : n === 'after' || n === 'tale' ? 0.6 : 0; shafts.uniforms.uCol.value.set(...(n === 'dream' ? [1.15, 0.75, 0.5] : n === 'after' ? [0.6, 0.5, 0.9] : [0.45, 0.75, 1.2])); probed = false;
   }
   /** Colours for the afterimage world. drift keeps them slowly moving, for a tab that may play anything. */
   function setHue(h, d = 0) { drift = d; setTint(h); mood = tint; trip = 0.45; u.uTop.value.copy(tint[0]); u.uMidC.value.copy(tint[1]); u.uLow.value.copy(tint[2]); u.uAcc.value.copy(acc); if (name === 'after') { shafts.uniforms.uCol.value.set(0.35 + acc.r * 0.5, 0.35 + acc.g * 0.5, 0.35 + acc.b * 0.5); probed = false; } }
+  function setTier(n) { const t = TIERS[n] || TIERS.high; quality = 1; slow = 0; tales.density(t.crowd); if (t !== tier) { const aa = t.aa === 4 && (devicePixelRatio || 1) >= 2 && t !== TIERS.ultra ? 2 : t.aa; for (const r of [composer.renderTarget1, composer.renderTarget2]) if (r.samples !== aa) { r.samples = aa; r.dispose(); } } tier = t; relayout(); }
   /** A world made from a song's cover. The colours come with it. */
   function setTale(id) { drift = 0; trip = 0; u.uTrip.value = 0; const t = tales.show(id); if (!t) return; scenery(); mood = [t.top, t.mid, t.low]; u.uTop.value.copy(t.top); u.uMidC.value.copy(t.mid); u.uLow.value.copy(t.low); acc.copy(t.sun); u.uAcc.value.copy(acc); shafts.uniforms.uCol.value.set(...t.shaft); probed = false; }
-  return { setTale, loud: (v) => { loud = v; }, lighten: (v) => { cap = v ? 0.7 : 1; relayout(); }, setReduce: (v) => { reduce = v; }, setTheme, setHue, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { drift = 0; mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
+  return { setTale, loud: (v) => { loud = v; }, lighten: (v) => { cam2 = v ? 0.75 : 1; relayout(); }, setTier, set onSlow(fn) { onSlow = fn; }, setReduce: (v) => { reduce = v; }, setTheme, setHue, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { drift = 0; mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
 }
