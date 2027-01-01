@@ -5,6 +5,7 @@ import { UnrealBloomPass } from './lib/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './lib/postprocessing/OutputPass.js';
 import { ShaderPass } from './lib/postprocessing/ShaderPass.js';
 import { RoundedBoxGeometry } from './lib/geometries/RoundedBoxGeometry.js';
+import { makeTales } from './tales.js';
 
 export const SLASH = new THREE.Color(0.26, 0.12, 1.0), TAPC = new THREE.Color(1.0, 0.3, 0.05);
 export const HOLE_Z = -75, HOLE_R = 11;
@@ -187,6 +188,7 @@ export function makeWorld(canvas, reduce) {
   for (const [y, k] of [[-13, 1], [23, 0.45]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(420, 96), new THREE.ShaderMaterial({ uniforms: { ...u, uA: { value: k } }, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, vertexShader: 'varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }',
       fragmentShader: `varying vec3 vW; uniform float uA,uFlow,uT,uBass,uKick,uOpen; uniform vec3 uTop,uMidC,uLow,uAcc; uniform vec4 uW[5]; uniform sampler2D uSpec; ${LIT} void main(){ vec2 g=vec2(vW.x,vW.z-uFlow*33.6)/4.8; vec2 aw=fwidth(g), d=abs(fract(g)-.5); vec2 ln=smoothstep(.5-aw*1.6,vec2(.5),d); float fade=smoothstep(.9,.15,max(aw.x,aw.y)); float far=smoothstep(-24.,-78.,vW.z), s=texture2D(uSpec,vec2(min(abs(vW.x)/54.,.95),.5)).r;
         vec3 c=uTop*.18+uMidC*max(ln.x,ln.y)*fade*(.16+.9*s+.5*uKick); c+=uAcc*exp(-abs(vW.x)*.16)*far*(.05+.22*uBass+.3*uKick)*uOpen; c+=lit(vW.z,.1)*.16; c=mix(c,uLow*.17+uMidC*.035,far*far*.8); gl_FragColor=vec4(c,uA*smoothstep(150.,60.,abs(vW.x))); }` })); m.rotation.x = -Math.PI / 2; m.position.set(0, y, -34); m.renderOrder = -9; scene.add(m); after.push(m); }
+  const tales = makeTales({ scene, hole, u, NOISE, LIT, HOLE_R }); let loud = 0.6;
   /** A song's own colours: h is a hue from 0 to 1. The glow on the horizon sits a third of the wheel away, so it always stands out. */
   const tint = [0, 1, 2].map(() => new THREE.Color()), acc = new THREE.Color(1, 1, 1); let hue = 0.72, drift = 0;
   function setTint(h) { hue = ((h % 1) + 1) % 1; const x = (d) => (hue + d + 1) % 1; tint[0].setHSL(x(0.02), 0.75, 0.075); tint[1].setHSL(hue, 0.78, 0.5); tint[2].setHSL(x(0.31), 0.82, 0.36); acc.setHSL(x(0.09), 1, 0.84); }
@@ -195,6 +197,9 @@ export function makeWorld(canvas, reduce) {
   const MOODS = [[[0.045, 0.012, 0.10], [0.24, 0.035, 0.13], [0.48, 0.15, 0.07]], [[0.012, 0.026, 0.10], [0.035, 0.06, 0.20], [0.30, 0.13, 0.25]], [[0.006, 0.07, 0.115], [0.03, 0.18, 0.20], [0.46, 0.31, 0.17]], [[0.02, 0.06, 0.20], [0.09, 0.17, 0.32], [0.46, 0.27, 0.22]]].map((m) => m.map((c) => new THREE.Color(...c)));
   const TRIP = [1, 0, 0.35, 0.25]; let trip = 1, mood = MOODS[0]; u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]);
 
+  // everything that is scenery leaves alpha at 0 and the cubes leave it at 1, so the lens can treat the two differently
+  const behind = (m) => { if (m.userData.behind) return m; m.userData.behind = true; const b = m.blending; if (b !== THREE.CustomBlending) { m.blending = THREE.CustomBlending; m.blendEquation = THREE.AddEquation; m.blendSrc = b === THREE.AdditiveBlending || m.transparent ? THREE.SrcAlphaFactor : THREE.OneFactor; m.blendDst = b === THREE.AdditiveBlending ? THREE.OneFactor : m.transparent ? THREE.OneMinusSrcAlphaFactor : THREE.ZeroFactor; } m.blendEquationAlpha = THREE.AddEquation; m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = m.transparent ? THREE.OneFactor : THREE.ZeroFactor; return m; };
+  const scenery = () => { for (const m of [skyDream, skySpace, skyAfter, tales.sky, api.disk.material]) behind(m); for (const m of [...dream, ...space, ...after]) behind(m.material); tales.each((m) => behind(m.material)); }; scenery();
   const key = new THREE.DirectionalLight(0xdfeaff, 1.5); key.position.set(-3, 6, 8); scene.add(key);
   const flashLight = new THREE.PointLight(0xffffff, 0, 16, 1.6); scene.add(flashLight);
 
@@ -249,21 +254,31 @@ export function makeWorld(canvas, reduce) {
 
   // --- post: bloom, ACES tone mapping, then lens finish
   const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }));
-  composer.addPass(new RenderPass(scene, cam)); const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.3, 0.6); composer.addPass(bloom);
+  composer.addPass(new RenderPass(scene, cam)); const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.3, 0.6); composer.addPass(bloom); Object.assign(bloom.blendMaterial || {}, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   // light shafts: march each pixel toward the hole and gather the bright ring; cubes in between cast real gaps
   const small = Math.min(innerWidth, innerHeight) < 600, shafts = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uH: { value: new THREE.Vector2(0.5, 0.5) }, uP: { value: 0.5 }, uCol: { value: new THREE.Vector3(1.15, 0.75, 0.5) }, uR: { value: new THREE.Vector2(1, 0.2) }, uT: { value: 0 } }, defines: { N: small ? 22 : 32 }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uH,uR; uniform vec3 uCol; uniform float uP,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-    void main(){ vec4 b=texture2D(tDiffuse,v); vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.)); float d=length((p-uH)*vec2(uR.x,1.))/uR.y; s+=max(c-.2,0.)*k*smoothstep(.8,.95,d)*smoothstep(1.5,1.1,d); k*=.965; p+=st; } gl_FragColor=vec4(b.rgb+s/float(N)*uP*uCol,1.); }` });
+    void main(){ vec4 b=texture2D(tDiffuse,v); vec2 st=(uH-v)*.86/float(N), p=v+st*h(v*813.+uT); vec3 s=vec3(0.); float k=1.; for(int i=0;i<N;i++){ vec3 c=min(texture2D(tDiffuse,p).rgb,vec3(1.)); float d=length((p-uH)*vec2(uR.x,1.))/uR.y; s+=max(c-.2,0.)*k*smoothstep(.8,.95,d)*smoothstep(1.5,1.1,d); k*=.965; p+=st; } gl_FragColor=vec4(b.rgb+s/float(N)*uP*uCol,b.a); }` });
   composer.addPass(shafts); composer.addPass(new OutputPass());
-  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2D tDiffuse; uniform float uA,uS,uDim,uW,uT; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
-    void main(){ vec2 d=v-.5; float ed=smoothstep(.26,.6,length(d*vec2(1.,.9)))*uW; vec2 q=v+ed*.016*vec2(sin(v.y*13.+uT*1.1),cos(v.x*11.-uT*.9)); vec2 o=d*dot(d,d)*(.003+uA*.022+ed*.05); vec3 c=vec3(texture2D(tDiffuse,q+o).r,texture2D(tDiffuse,q).g,texture2D(tDiffuse,q-o).b); c*=uDim; c*=mix(1.,smoothstep(.95,.25,length(d*vec2(1.,.85))),.6); c+=(h(v*917.+uS)-.5)*.022; gl_FragColor=vec4(c,1.); }` });
+  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uCube: { value: 1 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uA,uS,uDim,uW,uT,uCube; uniform vec2 uPx; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+    float lu(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
+    // smooths stair-steps along edges (after Timothy Lottes' FXAA)
+    vec4 aa(vec2 q){ vec4 M=texture2D(tDiffuse,q); vec3 a=texture2D(tDiffuse,q+vec2(-1.,-1.)*uPx).rgb, b=texture2D(tDiffuse,q+vec2(1.,-1.)*uPx).rgb, c=texture2D(tDiffuse,q+vec2(-1.,1.)*uPx).rgb, e=texture2D(tDiffuse,q+vec2(1.,1.)*uPx).rgb; float A=lu(a),B=lu(b),C=lu(c),E=lu(e),m=lu(M.rgb),lo=min(m,min(min(A,B),min(C,E))),hi=max(m,max(max(A,B),max(C,E)));
+      if(hi-lo<max(.04,hi*.10)) return M; vec2 d=vec2(-((A+B)-(C+E)),(A+C)-(B+E)); d=clamp(d/(min(abs(d.x),abs(d.y))+max((A+B+C+E)*.03125,.0078)),-8.,8.)*uPx; vec3 x=.5*(texture2D(tDiffuse,q-d/6.).rgb+texture2D(tDiffuse,q+d/6.).rgb), y=.5*x+.25*(texture2D(tDiffuse,q-d*.5).rgb+texture2D(tDiffuse,q+d*.5).rgb); float Y=lu(y); return vec4(Y<lo||Y>hi?x:y,M.a); }
+    void main(){ vec2 d=v-.5; float e0=length(d*vec2(1.,.9)), ed=smoothstep(.26,.6,e0)*uW; float cube=clamp(texture2D(tDiffuse,v).a,0.,1.)*uCube; vec2 q=v+ed*.016*vec2(sin(v.y*13.+uT*1.1),cos(v.x*11.-uT*.9))*(1.-cube);
+      // colour fringes only toward the edges of the picture, and never on a cube
+      vec2 o=d*(smoothstep(.16,.62,e0)*(.0045+uA*.004)+ed*.010)*(1.-cube); vec4 M=aa(q); vec3 c=M.rgb; vec4 cr=texture2D(tDiffuse,q+o), cb=texture2D(tDiffuse,q-o); float k=step(1e-5,dot(o,o)); c.r=mix(c.r,cr.r,k*(1.-cr.a*uCube)); c.b=mix(c.b,cb.b,k*(1.-cb.a*uCube));
+      // a soft dark halo behind each cube lifts it off whatever is there
+      float h1=0.; for(int i=0;i<10;i++){ float a=float(i)*2.4+h(v*531.)*6.28, r=(5.+float(i)*2.6)*uPx.y*(720.*uPx.y>1.?1.:1./(720.*uPx.y)); h1+=clamp(texture2D(tDiffuse,v+vec2(cos(a)*uPx.x/uPx.y,sin(a))*r).a,0.,1.); } h1=smoothstep(0.,.8,h1*.1)*uCube;
+      float g=lu(c); vec3 w=mix(vec3(g),c,1.04); w=mix(w,w*w*(3.-2.*w),.55); w*=mix(.93,1.,smoothstep(.0,.45,e0)); w*=mix(1.,smoothstep(.80,.24,length(d*vec2(1.,.92))),.92); w*=1.-.50*h1; // the world: contrast, vignette, halo
+      vec3 f=mix(c,c*c*(3.-2.*c),.35); f=mix(vec3(lu(f)),f,1.14)*1.07; c=mix(w,f,cube); c*=uDim; c+=(h(v*917.+uS)-.5)*.018*(1.-cube); gl_FragColor=vec4(c,1.); }` });
   composer.addPass(lens);
 
   const v = new THREE.Vector3(); let probed = false;
   const center = new THREE.Vector3(); let quality = 1, cap = 1, slow = 0, base0 = new THREE.Vector3(), look = new THREE.Vector3(0, 0, 0);
   function layout(W, H, edH, need) {
-    const pr = Math.min(devicePixelRatio || 1, 1.75) * Math.min(quality, cap); renderer.setPixelRatio(pr); renderer.setSize(W, H, false); composer.setPixelRatio(pr); composer.setSize(W, H); bloom.setSize(W * pr / 2, H * pr / 2); u.uPix.value = pr * H / 720;
+    const pr = Math.min(devicePixelRatio || 1, 1.75) * Math.min(quality, cap); renderer.setPixelRatio(pr); renderer.setSize(W, H, false); composer.setPixelRatio(pr); composer.setSize(W, H); lens.uniforms.uPx.value.set(1 / (W * pr), 1 / (H * pr)); bloom.setSize(W * pr / 2, H * pr / 2); u.uPix.value = pr * H / 720;
     cam.aspect = W / H; base0.set(0, 0.55, need); cam.position.copy(base0); cam.rotation.set(0, 0, 0); cam.lookAt(look); if (edH) cam.setViewOffset(W, H, 0, edH / 2, W, H); else cam.clearViewOffset(); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
     const s = (need - HOLE_Z) / need, aim = 0.35; center.set(0, base0.y + (aim - base0.y) * s, HOLE_Z); hole.position.copy(center);
   }
@@ -274,6 +289,7 @@ export function makeWorld(canvas, reduce) {
   let open = 0, lastKick = 0, blink = 0, glory = 0, intro = 0, dim = 1, px = 0, py = 0; addEventListener('pointermove', (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; });
   function frame(dt, f, want, spec, calm) {
     if (drift) setTint(hue + dt * drift * (0.35 + f.mid * 1.3)); u.uAcc.value.lerp(acc, 1 - Math.exp(-dt * 3)); { const a = u.uT.value * 0.26, wide = cam.aspect > 1; orb.scale.setScalar(HOLE_R * 0.27); orb.position.set(Math.cos(a) * HOLE_R * (wide ? 2.7 : 1.4), (Math.sin(a) * 0.22 + 1.85) * HOLE_R, 3); orb.rotation.set(a * 0.7, a, 0); }
+    tales.frame(dt, loud, calm);
     blink *= Math.exp(-dt * 7); u.uBlink.value = Math.min(1, blink * 1.2); u.uGlow.value += (glory - u.uGlow.value) * (1 - Math.exp(-dt * 1.5)); u.uTrip.value += ((calm ? trip * 0.35 : reduce ? trip * 0.4 : trip) - u.uTrip.value) * (1 - Math.exp(-dt * 1.4)); intro = Math.max(0, intro - dt / 2.2); dim += (1 - dim) * (1 - Math.exp(-dt * (intro > 0.55 ? 0.8 : 4)));
     { const k = 1 - Math.exp(-dt * 3); u.uTop.value.lerp(mood[0], k); u.uMidC.value.lerp(mood[1], k); u.uLow.value.lerp(mood[2], k); }
     open += (want - open) * (1 - Math.exp(-dt * (want > open ? 2.6 : 4))); if (Math.abs(want - open) < 0.002) open = want; const t = u.uT.value; u.uOpen.value = open; api.disk.scale.setScalar(Math.max(0.001, HOLE_R * open)); api.disk.visible = open > 0.01 ;
@@ -287,7 +303,7 @@ export function makeWorld(canvas, reduce) {
     sg.attributes.position.needsUpdate = sg.attributes.color.needsUpdate = true;
     for (let i = flares.length - 1; i >= 0; i--) { const m = flares[i], d = m.userData; d.t += dt / 0.2; const k = 1 - d.t; if (k <= 0) { scene.remove(m); m.material.dispose(); if (d.tap) m.geometry.dispose(); flares.splice(i, 1); continue; } m.material.opacity = k * k; if (d.tap) m.scale.setScalar(0.5 + (1 - k * k) * 1.5); else m.scale.set(2.2 + (1 - k) * 4, 0.09 * k, 1); }
     if (!reduce) { const k = calm ? 1 : 0, e = intro * intro * (3 - 2 * intro); cam.position.set(Math.sin(u.uT.value * 0.31) * 0.05 + k * px * 0.9, base0.y + Math.sin(u.uT.value * 0.43) * 0.04 - k * py * 0.4, base0.z - f.kick * 0.07 * (1 - k) + e * 9); cam.updateMatrixWorld(); }
-    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; lens.uniforms.uDim.value = dim; lens.uniforms.uT.value = u.uT.value; lens.uniforms.uW.value = reduce || calm ? 0 : u.uTrip.value * u.uDream.value; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
+    lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; lens.uniforms.uDim.value = dim; lens.uniforms.uT.value = u.uT.value; lens.uniforms.uW.value = reduce || calm ? 0 : u.uTrip.value * u.uDream.value; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = (name === 'tale' ? 0.12 : 1) * open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7; shafts.enabled = quality > 0.6;
     if (!probed) { probed = true; probe(); } composer.render(dt);
     slow = dt > 0.024 ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && quality > 0.55 && !hq) { quality -= 0.15; slow = 0; relayout(); } // keep weak phones smooth
   }
@@ -299,10 +315,12 @@ export function makeWorld(canvas, reduce) {
   /** 'space' is the original black hole; 'dream' is the eye over the chessboard; 'after' is the triangle between two cities. */
   let name = 'dream';
   function setTheme(n) {
-    name = n; sky.material = n === 'space' ? skySpace : n === 'after' ? skyAfter : skyDream; for (const m of [...dream, ...space, ...after]) m.visible = (n === 'space' ? space : n === 'after' ? after : dream).includes(m); u.uAft.value = n === 'after' ? 1 : 0;
-    u.uDream.value = n === 'dream' ? 1 : n === 'after' ? 0.6 : 0; shafts.uniforms.uCol.value.set(...(n === 'dream' ? [1.15, 0.75, 0.5] : n === 'after' ? [0.6, 0.5, 0.9] : [0.45, 0.75, 1.2])); probed = false;
+    name = n; bloom.strength = n === 'tale' ? 0.26 : 0.42; sky.material = n === 'tale' ? tales.sky : n === 'space' ? skySpace : n === 'after' ? skyAfter : skyDream; for (const m of [...dream, ...space, ...after]) m.visible = (n === 'tale' ? space.slice(0, 1) : n === 'space' ? space : n === 'after' ? after : dream).includes(m); if (n !== 'tale') tales.show(''); u.uAft.value = n === 'after' ? 1 : 0;
+    u.uDream.value = n === 'dream' ? 1 : n === 'after' || n === 'tale' ? 0.6 : 0; shafts.uniforms.uCol.value.set(...(n === 'dream' ? [1.15, 0.75, 0.5] : n === 'after' ? [0.6, 0.5, 0.9] : [0.45, 0.75, 1.2])); probed = false;
   }
   /** Colours for the afterimage world. drift keeps them slowly moving, for a tab that may play anything. */
   function setHue(h, d = 0) { drift = d; setTint(h); mood = tint; trip = 0.45; u.uTop.value.copy(tint[0]); u.uMidC.value.copy(tint[1]); u.uLow.value.copy(tint[2]); u.uAcc.value.copy(acc); if (name === 'after') { shafts.uniforms.uCol.value.set(0.35 + acc.r * 0.5, 0.35 + acc.g * 0.5, 0.35 + acc.b * 0.5); probed = false; } }
-  return { lighten: (v) => { cap = v ? 0.7 : 1; relayout(); }, setReduce: (v) => { reduce = v; }, setTheme, setHue, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { drift = 0; mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
+  /** A world made from a song's cover. The colours come with it. */
+  function setTale(id) { drift = 0; trip = 0; u.uTrip.value = 0; const t = tales.show(id); if (!t) return; scenery(); mood = [t.top, t.mid, t.low]; u.uTop.value.copy(t.top); u.uMidC.value.copy(t.mid); u.uLow.value.copy(t.low); acc.copy(t.sun); u.uAcc.value.copy(acc); shafts.uniforms.uCol.value.set(...t.shaft); probed = false; }
+  return { setTale, loud: (v) => { loud = v; }, lighten: (v) => { cap = v ? 0.7 : 1; relayout(); }, setReduce: (v) => { reduce = v; }, setTheme, setHue, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { drift = 0; mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
 }

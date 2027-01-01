@@ -2,7 +2,7 @@
 """Run before each push. Stamps one version on the page and every script, so a browser never mixes an old page with new code."""
 import re, time, json, pathlib
 v = time.strftime('%m%d%H%M%S'); root = pathlib.Path(__file__).parent
-mods = ['world.js','song.js','maps.js','automap.js','listen.js','camera.js']
+mods = ['world.js','tales.js','song.js','maps.js','automap.js','listen.js','camera.js']
 p = root/'index.html'; h = p.read_text()
 imports = {'three': './lib/three.module.min.js', **{'./'+m: f'./{m}?v={v}' for m in mods}}
 h = re.sub(r'<script type="importmap">.*?</script>', '<script type="importmap">'+json.dumps({'imports': imports}, separators=(',', ':'))+'</script>', h)

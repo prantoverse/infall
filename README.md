@@ -17,7 +17,7 @@ No build step. Serve the folder with any static server (`python3 -m http.server`
 ## Add a song
 1. Put the music in `songs/<id>.mp3` and a square cover in `art/<id>.jpg`. Only use music you made or have permission to use.
 2. Optional: load the song in the game, make a chart, press **Save file**, and store it as `songs/<id>.json`. One chart becomes all four difficulties.
-3. Add an entry to the list in `song.js` with its `world` (`space`, `dream`, or `after` with a `hue` from 0 to 1). Set `chart: true` if you made a chart, or leave it out to have the song mapped automatically.
+3. Add an entry to the list in `song.js` with its `world` (`space`, `dream`, or `after` with a `hue` from 0 to 1; or `tale` with a `scene` from `tales.js`, a whole place built from the cover). Set `chart: true` if you made a chart, or leave it out to have the song mapped automatically.
 4. Run `python3 release.py` and push.
 
 ## Built with

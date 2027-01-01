@@ -7,7 +7,7 @@ import { makeWorld } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
-const VERSION = '0101224622';
+const VERSION = '0101233117';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
@@ -81,6 +81,8 @@ function preview() {
   hush(); if (!song || live || mode !== 'menu' || document.hidden) return; const s = ac.createBufferSource(), g = ac.createGain(), from = highlight(), len = Math.min(16, song.duration - from), t = ac.currentTime + 0.03; s.buffer = song;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.7, t + 0.25); g.gain.setValueAtTime(0.7, t + len - 1.2); g.gain.linearRampToValueAtTime(0, t + len); s.connect(g).connect(ear.analyser); s.start(t, from, len); pv = { s, g }; document.body.classList.add('pv'); pvT = setTimeout(preview, len * 1000 + 350);
 }
+/** How loud the song is at a moment, 0 to 1, compared with its own loudest part. Album worlds rise and sink with it. */
+const curves = new WeakMap(); function loudAt(t) { if (!song) return 0.7; let c = curves.get(song); if (!c) { const d = song.getChannelData(0), n = Math.floor(song.sampleRate / 4), N = Math.ceil(d.length / n), r = new Float32Array(N); for (let i = 0; i < N; i++) { let s = 0, k = 0; for (let j = i * n; j < Math.min(d.length, (i + 1) * n); j += 9) { s += d[j] * d[j]; k++; } r[i] = Math.sqrt(s / Math.max(1, k)); } const top = [...r].sort((a, b) => a - b)[Math.floor(N * 0.9)] || 1; c = r.map((_, i) => { let s = 0, k = 0; for (let j = Math.max(0, i - 2); j <= Math.min(N - 1, i + 3); j++) { s += r[j]; k++; } return Math.min(1, Math.max(0, 1 + (20 * Math.log10(s / k / top + 1e-6)) / 13)); }); curves.set(song, c); } return c[Math.min(c.length - 1, Math.max(0, Math.floor(t * 4)))] ?? 0; }
 let lastOwn = 0;
 async function useOwn(i = lastOwn) {
   const g = SONGS[i]; lastOwn = i; stopLive(true); track = g.id; trackName = g.name; song = rendered[g.id] || null; const use = (p) => { BEAT = 60 / p.bpm; OFF = p.off; END = p.end; Object.assign(charts, p.charts); };
@@ -350,8 +352,8 @@ let theme = '', mine = 'after', look = '', turnT = 0; try { const v = localStora
 const hueOf = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) % 3600) / 3600; };
 /** Every shipped song owns its world. For your own songs, you choose. */
 function syncWorld(idx) {
-  const g = isOwn() ? SONGS[idx] : null, t = g ? g.world : mine, m = g ? g.mood : t === 'dream' ? (live ? 3 : 2) : 1, hue = live ? 0.74 : g?.hue ?? hueOf(`${trackName}|${Math.round(60 / BEAT)}`), key = `${t}|${t === 'after' ? (live ? 'tab' : hue) : m}`; $('worlds').hidden = !!g; document.querySelectorAll('button[data-w]').forEach((b) => { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); });
-  if (key === look) return; const first = !theme, swap = () => { const h = document.documentElement; h.dataset.w = t; h.style.setProperty('--h', Math.round(hue * 360)); world.setTheme(t); if (t === 'after') world.setHue(hue, live ? 0.03 : 0); else world.setMood(m, true); }; clearTimeout(turnT); theme = t; look = key; if (first) swap(); else { document.body.classList.add('turning'); turnT = setTimeout(() => { swap(); world.dip(); document.body.classList.remove('turning'); }, 190); }
+  const g = isOwn() ? SONGS[idx] : null, t = g ? g.world : mine, m = g ? g.mood : t === 'dream' ? (live ? 3 : 2) : 1, hue = live ? 0.74 : g?.hue ?? hueOf(`${trackName}|${Math.round(60 / BEAT)}`), key = `${t}|${t === 'tale' ? g.scene : t === 'after' ? (live ? 'tab' : hue) : m}`; $('worlds').hidden = !!g; document.querySelectorAll('button[data-w]').forEach((b) => { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); });
+  if (key === look) return; const first = !theme, swap = () => { const h = document.documentElement; h.dataset.w = t === 'tale' ? 'after' : t; h.style.setProperty('--h', Math.round(hue * 360)); world.setTheme(t); if (t === 'tale') world.setTale(g.scene); else if (t === 'after') world.setHue(hue, live ? 0.03 : 0); else world.setMood(m, true); }; clearTimeout(turnT); theme = t; look = key; if (first) swap(); else { document.body.classList.add('turning'); turnT = setTimeout(() => { swap(); world.dip(); document.body.classList.remove('turning'); }, 190); }
 }
 document.querySelectorAll('button[data-w]').forEach((b) => { b.onclick = () => { mine = b.dataset.w; try { localStorage.setItem('infall-world2', mine); } catch { /* storage blocked */ } refresh(); }; });
 // ---------------------------------------------------------------- settings
@@ -397,7 +399,7 @@ function tick(ts) {
   }
   lastT = t; if (mode === 'edit') for (const n of [...shown.keys()]) if (T(n) - t > lv().ahead) drop(n); if (mode === 'play' && !live) $('bar').style.transform = `scaleX(${Math.min(1, Math.max(0, t / song.duration))})`;
   for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.t += dt; b.v.y -= 9 * dt; b.g.position.addScaledVector(b.v, dt); b.g.rotation.z += b.w * dt * 0.5; b.g.rotation.x += b.w * dt * 0.6; b.g.scale.setScalar(0.94 * Math.max(0.02, 1 - Math.pow(b.t / 0.4, 1.4))); if (b.t > 0.4) { scene.remove(b.g); bits.splice(i, 1); } }
-  world.frame(dt, ear.update(dt, playing || !!pv), mode === 'menu' ? (theme === 'dream' ? 0 : 0.42) : mode === 'result' ? 0.45 : 1, ear.spec, mode === 'menu'); calm(mode === 'menu' && !pv && !document.hidden); drawFx(dt); requestAnimationFrame(tick);
+  world.loud(live ? 0.8 : playing ? loudAt(t) : 0.8); world.frame(dt, ear.update(dt, playing || !!pv), mode === 'menu' ? (theme === 'dream' ? 0 : 0.42) : mode === 'result' ? 0.45 : 1, ear.spec, mode === 'menu'); calm(mode === 'menu' && !pv && !document.hidden); drawFx(dt); requestAnimationFrame(tick);
 }
 let lastT = 0; const ghosts = [];
 function drawFx(dt) {
