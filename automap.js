@@ -32,8 +32,11 @@ export async function analyse(buffer, progress = () => {}) {
     let v1 = -1, f1 = c; for (let b = c - w; b <= c + w; b += 0.02) { const v = wave(b / 60)[0] + 0.7 * wave(b / 60, 2)[0] + 0.7 * wave(b / 60, 4)[0]; if (v > v1) { v1 = v; f1 = b; } } if (v1 * bias > bm) { bm = v1 * bias; fine = f1; } }
   if (Math.abs(fine - Math.round(fine)) < 0.06) fine = Math.round(fine); bpm = fine;
   const beat = 60 / bpm; let offset = (wave(bpm / 60)[1] / (2 * Math.PI)) * beat + t0; offset = ((offset % beat) + beat) % beat;
+  const loose = offset;
   // hits
   const hits = []; for (let f = 3; f < F - 3; f++) { const v = flat[f]; if (v <= 0) continue; let pk = true; for (let k = -3; k <= 3; k++) if (flat[f + k] > v) { pk = false; break; } if (pk) hits.push({ t: f / fps + t0, v, low: low[f] / (low[f] + mid[f] + 1e-6), cen: cen[f] }); }
+  // syncopated songs can land the grid between the hits: line up the sixteenths, and keep that if more hits sit on it
+  { const s = beat / 4, fit = (o) => { let n = 0, d = 0; for (const h of hits) { const e = (h.t - o) / s; d += h.v; if (Math.abs(e - Math.round(e)) * s < 0.03) n += h.v; } return n / Math.max(1e-6, d); }; let o = (wave(bpm / 60, 4)[1] / (2 * Math.PI)) * s + t0; o += Math.round((loose - o) / s) * s; o = ((o % beat) + beat) % beat; if (fit(o) > fit(loose) + 0.03) offset = o; }
   const sorted = hits.map((h) => h.v).sort((a, b) => a - b), floor = (sorted[Math.floor(sorted.length * 0.9)] || 0) * 0.16;
   progress(1); return { bpm, offset, duration: buffer.duration, hits: hits.filter((h) => h.v > floor) };
 }

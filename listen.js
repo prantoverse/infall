@@ -1,8 +1,8 @@
 // Audio features (bass / mid / treble / kick), adapted from AFTERIMAGE's audio engine
 // (github.com/prantoverse/AFTERIMAGE, src/audio.js, MIT).
 export class Listener {
-  constructor(ctx) {
-    this.ctx = ctx; const a = (this.analyser = ctx.createAnalyser()); a.fftSize = 2048; a.smoothingTimeConstant = 0.55; a.connect(ctx.destination);
+  constructor(ctx, out = ctx.destination) {
+    this.ctx = ctx; const a = (this.analyser = ctx.createAnalyser()); a.fftSize = 2048; a.smoothingTimeConstant = 0.55; a.connect(out); // volume comes after this point, so the visuals always react fully
     this.freq = new Uint8Array(a.frequencyBinCount); this.prev = new Float32Array(a.frequencyBinCount);
     this.f = { bass: 0, mid: 0, treble: 0, kick: 0 }; this.peaks = { bass: 0.2, mid: 0.2, treble: 0.2 }; this.avg = 0; this.since = 1; this.spec = new Float32Array(32); this.ceil = 0.3;
   }

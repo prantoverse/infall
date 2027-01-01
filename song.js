@@ -1,14 +1,19 @@
 // The track list. Add a song in three steps:
 //   1. songs/<id>.mp3 (music you made or may use)   2. art/<id>.jpg (square cover)
-//   3. an entry here: { id, name, blurb, time, bpm, world: 'space' | 'dream', mood: 0-3, art, chart: true }
+//   3. an entry here: { id, name, by, blurb, time, bpm, world: 'space' | 'dream' | 'after', mood: 0-3 (or hue: 0-1 for 'after'), art, chart: true }
 // chart: true loads songs/<id>.json, the file that "Save file" in the chart editor gives you. One hand-made map becomes all
 // four difficulties. Leave chart out and the song is mapped automatically.
-// The two songs below are original. First Light is made by tools/first_light.py, Tidal Lock by renderSong().
+// First Light is made by tools/first_light.py, Tidal Lock by renderSong(). The rest are by Syed The General, used with his permission.
 export const SONGS = [
   { id: 'horizon', name: 'First Light', blurb: 'A fever dream at sunrise. Start here.', time: '1:02', world: 'dream', mood: 0, art: 'light', bpm: 124, bars: 32, chords: [[57, 60, 65], [58, 62, 65], [58, 62, 67], [57, 62, 64]], roots: [38, 34, 31, 33],
     hookA: [74, 0, 0, 77, 0, 0, 76, 0, 72, 0, 0, 74, 0, 0, 69, 0], hookB: [81, 0, 0, 79, 0, 0, 77, 0, 76, 0, 0, 77, 0, 0, 74, 72] },
   { id: 'tidal', name: 'Tidal Lock', blurb: 'Dark, fast, at the edge of a black hole', time: '1:06', world: 'space', mood: 1, art: 'tidal', bpm: 146, bars: 40, broken: true, chords: [[50, 57, 65], [50, 58, 65], [48, 55, 63], [45, 57, 61]], roots: [38, 34, 36, 33],
     hookA: [74, 0, 0, 77, 0, 0, 76, 0, 74, 0, 0, 69, 0, 0, 72, 0], hookB: [81, 0, 77, 0, 0, 82, 81, 0, 77, 0, 74, 0, 76, 0, 77, 73] },
+  { id: 'ladyblue', name: 'Lady Blue', by: 'Syed The General', blurb: 'Steady, with quiet valleys', time: '3:44', world: 'after', hue: 0.6, mood: 1, art: 'ladyblue', bpm: 100, chart: true },
+  { id: 'takeme', name: 'Take Me Away', by: 'Syed The General', blurb: 'Short and full of energy', time: '2:09', world: 'dream', mood: 3, art: 'takeme', bpm: 140, chart: true },
+  { id: 'aeon', name: 'AEON', by: 'Syed The General', blurb: 'Two big climbs', time: '2:25', world: 'after', hue: 0.47, mood: 1, art: 'aeon', bpm: 140, chart: true },
+  { id: 'decision', name: 'Decision', by: 'Syed The General', blurb: 'The long one. Pace yourself.', time: '4:46', world: 'after', hue: 0.985, mood: 1, art: 'decision', bpm: 86, chart: true },
+  { id: 'bundle', name: 'Bundle Bundle', by: 'Syed The General ft. Shadhokinz', blurb: 'The fastest track here', time: '3:27', world: 'space', mood: 2, art: 'bundle', bpm: 176, chart: true },
 ];
 /** Song sections, scaled to the song's length: intro, A, B, break, C, end. */
 export const sectionOf = (g, bar) => { const k = g.bars - 32; return bar < 4 ? 'intro' : bar < 12 + k / 2 ? 'A' : bar < 20 + k / 2 ? 'B' : bar < 24 + k / 2 ? 'break' : bar < g.bars - 1 ? 'C' : 'end'; };
