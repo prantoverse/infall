@@ -28,3 +28,6 @@ Lady Blue, Take Me Away, AEON, Decision and Bundle Bundle (ft. Shadhokinz) are b
 three.js (MIT), MediaPipe Pose (Apache 2.0), and open-licensed fonts (OFL). The audio listener and accretion disk come from [AFTERIMAGE](https://github.com/prantoverse/AFTERIMAGE).
 
 Game design and art direction by Pranto. Code written with Claude.
+
+## Ownership
+© 2027 Mutakabbirul Islam (Pranto). All rights reserved. See [LICENSE](LICENSE). Songs by Syed The General belong to the artists.
