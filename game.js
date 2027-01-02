@@ -8,7 +8,7 @@ import { startCamera, stopCamera, hands, cam as eye } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
 const shell = window.InfallApp || null, APP = !!shell; // inside the Android app, a small native shell handles sharing and the back button
-const VERSION = '0102151718';
+const VERSION = '0102153109';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
@@ -21,7 +21,8 @@ let reduce = cfg.calm;
 const DELAY = LEVELS.easy.ahead + 0.25;                        // how far a shared tab is held back so cubes can fly
 
 // ---------------------------------------------------------------- songs and maps
-document.getElementById('tracks').innerHTML = SONGS.map((g, i) => `<button class="song" data-s="${i}"><span class="cov"><img src="art/${g.art}.jpg" alt=""><em></em></span><span><b>${g.name}</b><i>${g.by || g.blurb}</i></span><u>${g.time}<i>${g.tag || `${g.bpm} BPM`}</i></u></button>`).join('');
+// The remix sits second, where everyone sees what they are playing toward
+document.getElementById('tracks').innerHTML = SONGS.map((g, i) => [g.hot ? 0.5 : i, g, i]).sort((a, b) => a[0] - b[0]).map(([, g, i]) => `<button class="song" data-s="${i}"><span class="cov"><img src="art/${g.art}.jpg" alt=""><em></em></span><span><b>${g.name}${g.hot ? `<em class="hot">${g.hot}</em>` : ''}</b><i>${g.by || g.blurb}</i></span><u>${g.time}<i>${g.tag || `${g.bpm} BPM`}</i></u></button>`).join('');
 const packs = {}; // songs that ship as a file: tempo, offset and charts once loaded
 let diff = 'easy', camOn = false;
 // Notes: { b: beat, c: column, r: row, d: direction }. Time in seconds = OFF + b * BEAT.
@@ -344,7 +345,7 @@ const starColor = (v) => (v < 2 ? '#8fe9ff' : v < 3 ? '#a4f5a0' : v < 4.2 ? '#ff
 function refresh() {
   document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine';
     const v = live ? 0 : starsOf(playable(b.dataset.d), BEAT, LEVELS[b.dataset.d] || LEVELS.normal), el = b.querySelector('u'); el.textContent = v ? `★ ${v.toFixed(1)}` : live ? 'Live' : !song && b.dataset.d !== 'mine' ? '···' : 'Empty'; el.style.color = v ? starColor(v) : ''; if (b.dataset.d === diff) { $('stars').style.setProperty('--v', Math.min(1, v / 7)); $('stars').hidden = !v; $('stars').setAttribute('aria-label', `${v.toFixed(1)} stars`); } });
-  document.querySelectorAll('[data-s]').forEach((b) => { const g = SONGS[b.dataset.s], p = bestOf(g.id, diff), u = b.lastElementChild; b.classList.toggle('on', track === g.id); u.innerHTML = p ? `<em class="gr" data-r="${'SABCF'.includes(p.r) ? p.r : 'C'}">${'SABCF'.includes(p.r) ? p.r : 'C'}</em><i>${num(+p.s || 0)}</i>` : `${g.time}<i>${g.tag || `${g.bpm} BPM`}</i>`; if (g.need) { const shut = !isOpen(g); b.classList.toggle('shut', shut); b.setAttribute('aria-disabled', shut); b.querySelector('b+i').textContent = shut ? `Finish any ${g.need} songs to open` : g.blurb; if (shut) u.innerHTML = `${doneSongs().size} of ${g.need}<i>finished</i>`; } }); $('menu').classList.toggle('cam', camOn); $('me2').hidden = !camOn || camBusy;
+  document.querySelectorAll('[data-s]').forEach((b) => { const g = SONGS[b.dataset.s], p = bestOf(g.id, diff), u = b.lastElementChild; b.classList.toggle('on', track === g.id); u.innerHTML = p ? `<em class="gr" data-r="${'SABCF'.includes(p.r) ? p.r : 'C'}">${'SABCF'.includes(p.r) ? p.r : 'C'}</em><i>${num(+p.s || 0)}</i>` : `${g.time}<i>${g.tag || `${g.bpm} BPM`}</i>`; if (g.need) { const shut = !isOpen(g); b.classList.toggle('shut', shut); b.setAttribute('aria-disabled', shut); b.querySelector('b+i').textContent = shut ? `Finish any ${g.need} songs to open` : g.blurb; if (shut) u.innerHTML = `<span class="dots" aria-hidden="true">${Array.from({ length: g.need }, (_, k) => `<s class="${k < doneSongs().size ? 'on' : ''}"></s>`).join('')}</span><i>${doneSongs().size} of ${g.need} finished</i>`; } }); $('menu').classList.toggle('cam', camOn); $('me2').hidden = !camOn || camBusy;
   $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
   const n = playable(diff).length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live || custom ? -1 : SONGS.findIndex((x) => x.id === track); syncWorld(idx);
   $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; { const a = `art/${live ? 'tab' : custom ? 'own' : SONGS[idx].art}.jpg`; if ($('dArt').getAttribute('src') !== a) $('dArt').src = a; } $('dName').textContent = live ? 'Browser tab' : trackName;
@@ -352,7 +353,7 @@ function refresh() {
   const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open the editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('edit').hidden = diff !== 'mine' || !n; $('edit').disabled = !ready || !!live;
   $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 3 seconds late on purpose.' : camOn && !camBusy ? FIT[eye.fit] : ''); document.body.dataset.fit = eye.fit; $('info').hidden = !$('info').textContent;
 }
-document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { if (!isOpen(SONGS[b.dataset.s])) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); return; } job++; busy = ''; wantPreview = true; ac.resume(); hush(); useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => { ac.resume(); $('song').click(); }; $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
+document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { if (!isOpen(SONGS[b.dataset.s])) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); return; } job++; busy = ''; wantPreview = true; ac.resume(); hush(); useOwn(+b.dataset.s); }; }); $('sFile').onclick = $('ask').onclick = () => { ac.resume(); $('song').click(); }; $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
 if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
 addEventListener('dragover', (e) => { e.preventDefault(); if (mode === 'menu') $('drop').hidden = false; }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').hidden = true; });
 addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; if (mode === 'menu') useFile([...e.dataTransfer.files].find((f) => /^(audio|video)\//.test(f.type) || /\.(mp3|wav|m4a|ogg|flac)$/i.test(f.name))); });
@@ -409,10 +410,20 @@ const store = (o) => { found = { ...o, mark: MARK, at: Date.now() }; try { local
 const wantTier = () => (TIERS[cfg.gfx] ? cfg.gfx : found?.tier || (phone.matches ? 'medium' : 'high')); function useTier(t) { tierNow = t; world.setTier(t); }
 world.onSlow = () => { if (cfg.gfx !== 'auto') return true; const i = LEVEL.indexOf(tierNow); if (i >= LEVEL.length - 1) return false; store({ ...found, tier: LEVEL[i + 1] }); useTier(found.tier); gfxSay(); return true; };
 function gfxSay() { document.querySelectorAll('[data-g]').forEach((b) => { const on = b.dataset.g === cfg.gfx; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); $('gfxNow').textContent = cfg.gfx === 'auto' ? `Auto picked ${NAMES[tierNow] || 'High'} for this device, and steps down if it struggles.` : `Always ${NAMES[cfg.gfx]}, even if it stutters.`; }
-/** The warning comes before the first moving picture, every time the game opens. Songs load behind it, but nothing is drawn. */
+/** Opening: the studio logo, the safety warning, then headphones. Songs load behind them, but the game draws nothing until they are done. */
+function opening() {
+  if (new URLSearchParams(location.search).has('hq')) { startBoot(); return; } const s = $('splash'); boot = () => {}; document.body.classList.add('booting'); s.hidden = false; let gone = false;
+  const on = () => { if (gone) return; gone = true; warnFirst(); s.classList.add('bye'); setTimeout(() => { s.hidden = true; }, 600); }; s.onclick = on; const key = (e) => { if (!gone && !e.repeat) { e.preventDefault(); on(); } removeEventListener('keydown', key); }; addEventListener('keydown', key); setTimeout(on, 3400);
+}
+/** One soft note in each ear, so you can hear that left is left. */
+function ears() {
+  const c = $('phones'), t = ac.currentTime + 0.5; let gone = false; c.hidden = false; $('phonesGo').focus({ preventScroll: true });
+  const on = () => { if (gone) return; gone = true; startBoot(); c.classList.add('bye'); setTimeout(() => { c.hidden = true; }, 500); }; $('phonesGo').onclick = on; setTimeout(on, 6500);
+  [[-1, 392, 0], [1, 587.33, 0.9]].forEach(([side, hz, at]) => { const o = ac.createOscillator(), h = ac.createOscillator(), hg = ac.createGain(), g = ac.createGain(), p = ac.createStereoPanner?.(); o.frequency.value = hz; h.frequency.value = hz * 2.01; hg.gain.value = 0.2; g.gain.setValueAtTime(0.0001, t + at); g.gain.linearRampToValueAtTime(0.16, t + at + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 1.5); o.connect(g); h.connect(hg).connect(g); if (p) { p.pan.value = side; g.connect(p).connect(vol.hits); } else g.connect(vol.hits); for (const x of [o, h]) { x.start(t + at); x.stop(t + at + 1.6); } });
+}
 function warnFirst() {
-  if (new URLSearchParams(location.search).has('hq')) { startBoot(); return; } const w = $('warn'); w.hidden = false; boot = () => {}; document.body.classList.add('booting');
-  const ok = (calmly) => { ac.resume(); w.hidden = true; if (calmly) setCfg({ calm: true }); startBoot(); }; $('warnGo').onclick = () => ok(false); $('warnCalm').onclick = () => ok(true); $('warnGo').focus({ preventScroll: true });
+  const w = $('warn'); w.hidden = false;
+  const ok = (calmly) => { ac.resume(); w.hidden = true; if (calmly) setCfg({ calm: true }); ears(); }; $('warnGo').onclick = () => ok(false); $('warnCalm').onclick = () => ok(true); $('warnGo').focus({ preventScroll: true });
 }
 function startBoot(again = false) {
   const hq = new URLSearchParams(location.search).has('hq'), known = again ? null : recall(), test = cfg.gfx === 'auto' && !known; if (known) found = known;
@@ -511,6 +522,6 @@ function drawFx(dt) {
   for (const p of pops) { g2.globalAlpha = Math.min(1, 1.7 * (1 - p.t / 0.55)); g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px ${UIF}`; const y = p.y - 34 - (reduce ? 0 : p.t * 40); g2.lineJoin = 'round'; g2.lineWidth = 6; g2.strokeStyle = 'rgba(8,3,20,.8)'; g2.strokeText(p.text, p.x, y); g2.fillStyle = p.color; g2.fillText(p.text, p.x, y); } g2.globalAlpha = 1;
 }
 /** The phone's back button. Says true when the game used it, false when the app should step back instead. */
-window.infallBack = () => { if (!$('warn').hidden || boot) return false; if (!$('volBox').hidden) { closeVol(); return true; } if (mode === 'play') { $('quit').click(); return true; } if (mode === 'result') { $('back').click(); return true; } if (mode === 'edit') { $('eBack').click(); return true; } if ($('menu').dataset.p !== 'home') { go('home'); return true; } return false; };
+window.infallBack = () => { if (boot) return false; if (!$('volBox').hidden) { closeVol(); return true; } if (mode === 'play') { $('quit').click(); return true; } if (mode === 'result') { $('back').click(); return true; } if (mode === 'edit') { $('eBack').click(); return true; } if ($('menu').dataset.p !== 'home') { go('home'); return true; } return false; };
 window.__kk = { get lag() { return lag; }, set cam(v) { camOn = v; }, cfg, vol, ac, go, SONGS, get theme() { return theme; }, get pv() { return pv; }, hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
-setMode('menu'); warnFirst(); useOwn(0).finally(() => { bootReady = true; }).then(() => loadSong(SONGS[1]).catch(() => {})); requestAnimationFrame(tick);
+setMode('menu'); opening(); useOwn(0).finally(() => { bootReady = true; }).then(() => loadSong(SONGS[1]).catch(() => {})); requestAnimationFrame(tick);
