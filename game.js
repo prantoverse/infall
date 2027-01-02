@@ -8,7 +8,7 @@ import { startCamera, stopCamera, hands, cam as eye } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
 const shell = window.InfallApp || null, APP = !!shell; // inside the Android app, a small native shell handles sharing and the back button
-const VERSION = '0102153305';
+const VERSION = '0102153745';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
