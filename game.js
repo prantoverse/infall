@@ -7,7 +7,8 @@ import { makeWorld, TIERS } from './world.js';
 import { startCamera, stopCamera, hands, cam as eye } from './camera.js';
 
 // An older cached page with newer code: fetch the matching page once.
-const VERSION = '0102142349';
+const shell = window.InfallApp || null, APP = !!shell; // inside the Android app, a small native shell handles sharing and the back button
+const VERSION = '0102151718';
 if (document.documentElement.dataset.v !== VERSION) { let tried = VERSION; try { tried = sessionStorage.getItem('infall-refresh'); sessionStorage.setItem('infall-refresh', VERSION); } catch { /* storage blocked: do not risk a loop */ } if (tried !== VERSION) { location.reload(); await new Promise(() => {}); } }
 const UIF = getComputedStyle(document.documentElement).getPropertyValue('--ui').trim() + ',sans-serif';
 const $ = (id) => document.getElementById(id);
@@ -20,7 +21,7 @@ let reduce = cfg.calm;
 const DELAY = LEVELS.easy.ahead + 0.25;                        // how far a shared tab is held back so cubes can fly
 
 // ---------------------------------------------------------------- songs and maps
-document.getElementById('tracks').innerHTML = SONGS.map((g, i) => `<button class="song" data-s="${i}"><span class="cov"><img src="art/${g.art}.jpg" alt=""><em></em></span><span><b>${g.name}</b><i>${g.by || g.blurb}</i></span><u>${g.time}<i>${g.bpm} BPM</i></u></button>`).join('');
+document.getElementById('tracks').innerHTML = SONGS.map((g, i) => `<button class="song" data-s="${i}"><span class="cov"><img src="art/${g.art}.jpg" alt=""><em></em></span><span><b>${g.name}</b><i>${g.by || g.blurb}</i></span><u>${g.time}<i>${g.tag || `${g.bpm} BPM`}</i></u></button>`).join('');
 const packs = {}; // songs that ship as a file: tempo, offset and charts once loaded
 let diff = 'easy', camOn = false;
 // Notes: { b: beat, c: column, r: row, d: direction }. Time in seconds = OFF + b * BEAT.
@@ -203,6 +204,10 @@ function report() { const name = (id) => SONGS.find((g) => g.id === id)?.name ||
   return [`INFALL playtest report (${VERSION})`, `Screen ${screen.width}x${screen.height} at ${devicePixelRatio}x, graphics ${cfg.gfx === 'auto' ? `auto, ${NAMES[tierNow] || ''}` : NAMES[cfg.gfx]}${found?.fps ? `, test ran at ${found.fps} fps` : ''}`, navigator.userAgent, `${plays.length} plays, ${done} finished, ${new Set(plays.map((p) => p.song)).size} different songs, on ${days} day${days === 1 ? '' : 's'}`, '', ...plays.slice(-60).map((p) => `${new Date(p.t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}  ${name(p.song)}, ${p.d}, ${p.with}: ${p.at === 100 ? `${p.r}, ${num(+p.s || 0)} points, ${p.a}%, ${p.m} missed` : `left at ${p.at}%`}`)].join('\n'); }
 function playSay() { const n = plays.length; $('plays').textContent = n ? `${num(n)} play${n === 1 ? '' : 's'} saved on this device. Nothing is sent unless you share it.` : 'Your plays will be saved here, on this device only.'; $('sendPlays').disabled = $('wipe').disabled = !n; }
 const WORDS = { S: 'The song knows your name now', A: 'The horizon bent for you', B: 'Deeper every time', C: 'Breathe. Go again', F: 'Let go, and fall again' };
+/** Different shipped songs played to the end, on any level. Three of them open the remix, and it stays open. */
+const doneSongs = () => new Set([...Object.keys(bests), ...plays.filter((p) => p.at === 100).map((p) => p.song)].filter((id) => SONGS.some((g) => g.id === id && !g.need)));
+let opened = false; try { opened = localStorage.getItem('infall-remix') === '1'; } catch { /* storage blocked */ }
+const isOpen = (g) => !g?.need || opened || (doneSongs().size >= g.need && (opened = true, save1(), true)); function save1() { try { localStorage.setItem('infall-remix', '1'); } catch { /* storage blocked */ } }
 function begin(from = 0, back = 'menu') {
   if (!song && !live) return; clearAll(); if (live) { live.ch = null; live.last = -9; } const notes = live ? [] : playable(diff).filter((n) => n.b >= from - 0.01);
   run = { notes: notes.map((n) => ({ ...n })), score: 0, combo: 0, best: 0, perfect: 0, great: 0, good: 0, miss: 0, back, total: notes.length, track, diff, live: !!live, whole: !live && !from && back === 'menu' };
@@ -222,11 +227,12 @@ function cut(n, a, dt, rightWay) {
 }
 function finish() {
   halt(); clearAll(); const r = run; if (r.back === 'edit') { setMode('edit'); return; }
-  const g = r.total ? gradeOf(accuracy(r)) : r.best ? rankOf(r.best) : 'F', k = keepBest(r, g), full = (note(r, g), true) && r.total && r.best === r.total;
+  const was = opened, g = r.total ? gradeOf(accuracy(r)) : r.best ? rankOf(r.best) : 'F', k = keepBest(r, g), full = (note(r, g), true) && r.total && r.best === r.total;
   $('rk').textContent = g; $('rw').textContent = WORDS[g]; $('rn').textContent = num(r.score);
   $('rb').textContent = !k ? '' : k.won ? (k.old ? `New best, up ${num(r.score - k.old.s)}` : 'Your first best score') : r.score === k.old.s ? 'Level with your best' : `Best ${num(k.old.s)}, ${num(k.old.s - r.score)} away`; $('rb').classList.toggle('won', !!k?.won);
-  $('rs').textContent = [r.total ? `${Math.round(accuracy(r) * 100)}% accuracy` : '', `${r.total ? (full ? 'every cube hit' : 'best combo ' + num(r.best)) : 'Best combo ' + num(r.best)}`, r.miss ? `${num(r.miss)} missed` : ''].filter(Boolean).join(', '); setMode('result'); refresh();
+  $('rs').textContent = [r.total ? `${Math.round(accuracy(r) * 100)}% accuracy` : '', `${r.total ? (full ? 'every cube hit' : 'best combo ' + num(r.best)) : 'Best combo ' + num(r.best)}`, r.miss ? `${num(r.miss)} missed` : ''].filter(Boolean).join(', '); setMode('result'); refresh(); $('ru').hidden = $('goRemix').hidden = was || !opened;
 }
+$('goRemix').onclick = () => { go('play'); setMode('menu'); document.querySelector(`[data-s="${SONGS.findIndex((g) => g.need)}"]`).click(); };
 
 // ---------------------------------------------------------------- touch
 const fingers = new Map();
@@ -314,7 +320,7 @@ $('ePrev').onclick = () => step(-1); $('eNext').onclick = () => step(1);
 $('eUndo').onclick = () => { const u = undo.pop(); if (u) { clearAll(); charts.mine = JSON.parse(u); save(); say(); } };
 $('eTest').onclick = () => { stopEd(); begin(Math.max(0, cursor), 'edit'); };
 $('eBack').onclick = () => { stopEd(); setMode('menu'); };
-$('eSave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ song: trackName, bpm: 60 / BEAT, offset: OFF, notes: charts.mine }, null, 1)], { type: 'application/json' })); a.download = 'infall-chart.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+$('eSave').onclick = () => { if (APP) { shell.share(JSON.stringify({ song: trackName, bpm: 60 / BEAT, offset: OFF, notes: charts.mine })); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ song: trackName, bpm: 60 / BEAT, offset: OFF, notes: charts.mine }, null, 1)], { type: 'application/json' })); a.download = 'infall-chart.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
 $('eLoad').onclick = () => $('file').click();
 $('file').onchange = async (e) => {
   try { const j = JSON.parse(await e.target.files[0].text()); const ok = (a) => Array.isArray(a) ? a.filter((n) => [n.b, n.c, n.r, n.d].every(Number.isFinite) && n.b >= 0 && n.b < END && n.c >= 0 && n.c < COLS && n.r >= 0 && n.r < ROWS && n.d >= 0 && n.d <= TAP).sort((x, y) => x.b - y.b) : [];
@@ -338,15 +344,15 @@ const starColor = (v) => (v < 2 ? '#8fe9ff' : v < 3 ? '#a4f5a0' : v < 4.2 ? '#ff
 function refresh() {
   document.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('on', b.dataset.d === diff); b.disabled = !!live && b.dataset.d === 'mine';
     const v = live ? 0 : starsOf(playable(b.dataset.d), BEAT, LEVELS[b.dataset.d] || LEVELS.normal), el = b.querySelector('u'); el.textContent = v ? `★ ${v.toFixed(1)}` : live ? 'Live' : !song && b.dataset.d !== 'mine' ? '···' : 'Empty'; el.style.color = v ? starColor(v) : ''; if (b.dataset.d === diff) { $('stars').style.setProperty('--v', Math.min(1, v / 7)); $('stars').hidden = !v; $('stars').setAttribute('aria-label', `${v.toFixed(1)} stars`); } });
-  document.querySelectorAll('[data-s]').forEach((b) => { const g = SONGS[b.dataset.s], p = bestOf(g.id, diff), u = b.lastElementChild; b.classList.toggle('on', track === g.id); u.innerHTML = p ? `<em class="gr" data-r="${'SABCF'.includes(p.r) ? p.r : 'C'}">${'SABCF'.includes(p.r) ? p.r : 'C'}</em><i>${num(+p.s || 0)}</i>` : `${g.time}<i>${g.bpm} BPM</i>`; }); $('menu').classList.toggle('cam', camOn); $('me2').hidden = !camOn || camBusy;
+  document.querySelectorAll('[data-s]').forEach((b) => { const g = SONGS[b.dataset.s], p = bestOf(g.id, diff), u = b.lastElementChild; b.classList.toggle('on', track === g.id); u.innerHTML = p ? `<em class="gr" data-r="${'SABCF'.includes(p.r) ? p.r : 'C'}">${'SABCF'.includes(p.r) ? p.r : 'C'}</em><i>${num(+p.s || 0)}</i>` : `${g.time}<i>${g.tag || `${g.bpm} BPM`}</i>`; if (g.need) { const shut = !isOpen(g); b.classList.toggle('shut', shut); b.setAttribute('aria-disabled', shut); b.querySelector('b+i').textContent = shut ? `Finish any ${g.need} songs to open` : g.blurb; if (shut) u.innerHTML = `${doneSongs().size} of ${g.need}<i>finished</i>`; } }); $('menu').classList.toggle('cam', camOn); $('me2').hidden = !camOn || camBusy;
   $('cTouch').classList.toggle('on', !camOn); $('cCam').classList.toggle('on', camOn); $('sTab').classList.toggle('on', !!live); $('sFile').classList.toggle('on', !isOwn() && !live);
   const n = playable(diff).length, working = /^(Reading|Mapping)/.test(busy), ready = !working && !camBusy && (live || song); const custom = !live && !isOwn(), idx = live || custom ? -1 : SONGS.findIndex((x) => x.id === track); syncWorld(idx);
   $('name').textContent = custom ? trackName : 'Any MP3 becomes a level'; { const a = `art/${live ? 'tab' : custom ? 'own' : SONGS[idx].art}.jpg`; if ($('dArt').getAttribute('src') !== a) $('dArt').src = a; } $('dName').textContent = live ? 'Browser tab' : trackName;
-  $('dSub').textContent = live ? 'Mapped live as it plays' : diff === 'mine' ? (n ? `${n} cubes placed by you` : 'Your chart is empty') : `${song ? `${n} cubes, ` : ''}${Math.round(60 / BEAT)} BPM${SONGS[idx]?.mood === 0 ? ' · intense visuals' : ''}${bestOf(track, diff) ? `, best ${num(+bestOf(track, diff).s || 0)}` : ''}`;
+  $('dSub').textContent = live ? 'Mapped live as it plays' : diff === 'mine' ? (n ? `${n} cubes placed by you` : 'Your chart is empty') : `${song ? `${n} cubes, ` : ''}${SONGS[idx]?.tag || `${Math.round(60 / BEAT)} BPM`}${bestOf(track, diff) ? `, best ${num(+bestOf(track, diff).s || 0)}` : ''}`;
   const blank = diff === 'mine' && !n && !live; $('playT').textContent = working ? 'Mapping' : camBusy ? 'Starting' : !ready ? 'Loading' : blank ? 'Open the editor' : 'Proceed'; $('play').disabled = !ready || (!live && !n && !blank); bar(); $('edit').hidden = diff !== 'mine' || !n; $('edit').disabled = !ready || !!live;
   $('info').textContent = busy || (live ? 'Start the song in that tab, then press Proceed. The sound arrives about 3 seconds late on purpose.' : camOn && !camBusy ? FIT[eye.fit] : ''); document.body.dataset.fit = eye.fit; $('info').hidden = !$('info').textContent;
 }
-document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { job++; busy = ''; wantPreview = true; ac.resume(); hush(); useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => { ac.resume(); $('song').click(); }; $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
+document.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => { if (!isOpen(SONGS[b.dataset.s])) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); return; } job++; busy = ''; wantPreview = true; ac.resume(); hush(); useOwn(+b.dataset.s); }; }); $('sFile').onclick = () => { ac.resume(); $('song').click(); }; $('song').onchange = (e) => { useFile(e.target.files[0]); e.target.value = ''; }; $('sTab').onclick = useTab;
 if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse) and (hover: none)').matches) $('sTab').hidden = true;
 addEventListener('dragover', (e) => { e.preventDefault(); if (mode === 'menu') $('drop').hidden = false; }); addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').hidden = true; });
 addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; if (mode === 'menu') useFile([...e.dataTransfer.files].find((f) => /^(audio|video)\//.test(f.type) || /\.(mp3|wav|m4a|ogg|flac)$/i.test(f.name))); });
@@ -363,14 +369,33 @@ function gateSay() { const up = upright.matches; $('gate').classList.toggle('ok'
 function pass() { const f = gateThen; gateThen = null; $('gate').hidden = true; resize(); f?.(); }
 upright.addEventListener('change', () => { if (gateThen) gateSay(); });
 $('gate').onclick = async (e) => { ac.resume(); if (e.target.id === 'gateNo') { uprightOk = true; pass(); return; } await full(); if (!upright.matches) pass(); };
-function sideways(then) { full(); if (phone.matches && upright.matches && !uprightOk) gate(then); else then(); }
-if (phone.matches) { gate(null); gateThen = () => {}; if (/iPhone/.test(navigator.userAgent) && !navigator.standalone) $('gateI').hidden = false; }
+function sideways(then) { if (APP) { then(); return; } full(); if (phone.matches && upright.matches && !uprightOk) gate(then); else then(); }
+if (phone.matches && !APP) { gate(null); gateThen = () => {}; if (/iPhone/.test(navigator.userAgent) && !navigator.standalone) $('gateI').hidden = false; }
 let theme = '', mine = 'after', look = '', turnT = 0; try { const v = localStorage.getItem('infall-world2'); if (['space', 'dream', 'after'].includes(v)) mine = v; } catch { /* storage blocked */ }
 /** A song always gets the same colours: its name and tempo pick the hue. */
 const hueOf = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) % 3600) / 3600; };
 /** Every shipped song owns its world. For your own songs, you choose. */
+let part = 0, snapped = false;
+/** Sand runs down with the song. Some songs end with something breaking. */
+function ending(t) {
+  const g = !live && SONGS.find((x) => x.id === track), P = g?.path, a = P ? P[part].at : 0, b = P ? P[part + 1]?.at ?? song.duration : g?.finale ? g.finale - 0.6 : song?.duration || 1; world.run(Math.min(1, Math.max(0, (t - a) / (b - a))) * (P ? 0.8 : 1)); if (!g?.finale || run.back === 'edit') { world.finale(null); return; }
+  world.finale(t - g.finale); if (t < g.finale) snapped = false; else if (!snapped) { snapped = true; if (t - g.finale < 0.5) shatter(); }
+}
+/** Wood cracking, then glass: a dry snap, a bright spray, and a handful of ringing pieces that keep falling. */
+function shatter() {
+  const t = ac.currentTime, puff = (type, f, q, v, at, len) => { const s = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = nb; s.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(0.0001, t + at); g.gain.linearRampToValueAtTime(v, t + at + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + at + len); s.connect(b).connect(g).connect(vol.hits); s.start(t + at, Math.random()); s.stop(t + at + len + 0.02); };
+  puff('bandpass', 420, 1.1, 1.1, 0, 0.14); puff('bandpass', 950, 2, 0.7, 0.035, 0.09); puff('highpass', 4200, 0.7, 0.5, 0.01, 0.5); puff('highpass', 7000, 0.7, 0.22, 0.12, 1.1); puff('bandpass', 2600, 0.5, 0.10, 0.5, 3.4);
+  for (let i = 0; i < 26; i++) { const o = ac.createOscillator(), g = ac.createGain(), at = i < 9 ? Math.random() * 0.06 : 0.1 + Math.random() ** 1.6 * 2.2, v = (i < 9 ? 0.085 : 0.04) * (1 - at * 0.3); o.frequency.value = 1900 + Math.random() * 5200; g.gain.setValueAtTime(0.0001, t + at); g.gain.linearRampToValueAtTime(v, t + at + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.12 + Math.random() * 0.5); o.connect(g).connect(vol.hits); o.start(t + at); o.stop(t + at + 0.7); }
+  if (cfg.buzz && navigator.vibrate) navigator.vibrate([30, 40, 60]);
+}
+/** The remix: swaps the world at each landing, while the screen is dark. */
+function follow(t) {
+  const P = !live && SONGS.find((g) => g.id === track)?.path; if (!P) { world.fall(null); return; } let i = 0; while (i + 1 < P.length && t >= P[i + 1].at) i++;
+  if (i !== part) { part = i; clearTimeout(turnT); document.body.classList.remove('turning'); document.documentElement.style.setProperty('--h', Math.round(P[i].hue * 360)); world.setTale(P[i].scene); look = `tale|${P[i].scene}`; if (!i) world.dip(); }
+  const a = i ? t - P[i].at : 9, b = i + 1 < P.length ? t - P[i + 1].at : -9; world.fall(a < 1.5 ? a : b);
+}
 function syncWorld(idx) {
-  const g = isOwn() ? SONGS[idx] : null, t = g ? g.world : mine, m = g ? g.mood : t === 'dream' ? (live ? 3 : 2) : 1, hue = live ? 0.74 : g?.hue ?? hueOf(`${trackName}|${Math.round(60 / BEAT)}`), key = `${t}|${t === 'tale' ? g.scene : t === 'after' ? (live ? 'tab' : hue) : m}`; $('worlds').hidden = !!g; document.querySelectorAll('button[data-w]').forEach((b) => { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); });
+  if (mode === 'menu') { part = 0; world.fall(null); world.finale(null); world.run(0.4); } const own = isOwn() ? SONGS[idx] : null, g = own?.path ? { ...own, ...own.path[part] } : own, t = g ? g.world : mine, m = g ? g.mood : t === 'dream' ? (live ? 3 : 2) : 1, hue = live ? 0.74 : g?.hue ?? hueOf(`${trackName}|${Math.round(60 / BEAT)}`), key = `${t}|${t === 'tale' ? g.scene : t === 'after' ? (live ? 'tab' : hue) : m}`; $('worlds').hidden = !!g; document.querySelectorAll('button[data-w]').forEach((b) => { b.classList.toggle('on', b.dataset.w === t); b.setAttribute('aria-pressed', b.dataset.w === t); });
   if (key === look || boot) return; const first = !theme, swap = () => { const h = document.documentElement; h.dataset.w = t === 'tale' ? 'after' : t; h.style.setProperty('--h', Math.round(hue * 360)); world.setTheme(t); if (t === 'tale') world.setTale(g.scene); else if (t === 'after') world.setHue(hue, live ? 0.03 : 0); else world.setMood(m, true); }; clearTimeout(turnT); theme = t; look = key; if (first) swap(); else { document.body.classList.add('turning'); turnT = setTimeout(() => { swap(); world.dip(); document.body.classList.remove('turning'); }, 190); }
 }
 document.querySelectorAll('button[data-w]').forEach((b) => { b.onclick = () => { mine = b.dataset.w; try { localStorage.setItem('infall-world2', mine); } catch { /* storage blocked */ } refresh(); }; });
@@ -384,11 +409,17 @@ const store = (o) => { found = { ...o, mark: MARK, at: Date.now() }; try { local
 const wantTier = () => (TIERS[cfg.gfx] ? cfg.gfx : found?.tier || (phone.matches ? 'medium' : 'high')); function useTier(t) { tierNow = t; world.setTier(t); }
 world.onSlow = () => { if (cfg.gfx !== 'auto') return true; const i = LEVEL.indexOf(tierNow); if (i >= LEVEL.length - 1) return false; store({ ...found, tier: LEVEL[i + 1] }); useTier(found.tier); gfxSay(); return true; };
 function gfxSay() { document.querySelectorAll('[data-g]').forEach((b) => { const on = b.dataset.g === cfg.gfx; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); $('gfxNow').textContent = cfg.gfx === 'auto' ? `Auto picked ${NAMES[tierNow] || 'High'} for this device, and steps down if it struggles.` : `Always ${NAMES[cfg.gfx]}, even if it stutters.`; }
+/** The warning comes before the first moving picture, every time the game opens. Songs load behind it, but nothing is drawn. */
+function warnFirst() {
+  if (new URLSearchParams(location.search).has('hq')) { startBoot(); return; } const w = $('warn'); w.hidden = false; boot = () => {}; document.body.classList.add('booting');
+  const ok = (calmly) => { ac.resume(); w.hidden = true; if (calmly) setCfg({ calm: true }); startBoot(); }; $('warnGo').onclick = () => ok(false); $('warnCalm').onclick = () => ok(true); $('warnGo').focus({ preventScroll: true });
+}
 function startBoot(again = false) {
   const hq = new URLSearchParams(location.search).has('hq'), known = again ? null : recall(), test = cfg.gfx === 'auto' && !known; if (known) found = known;
   if (hq) { cfg.gfx = 'ultra'; useTier('ultra'); $('boot').hidden = true; document.body.classList.remove('booting'); setTimeout(() => world.warm(), 400); return; }
   hush(); const el = $('boot'), t0 = performance.now(), spec = new Float32Array(32), ms = [], tries = []; let bar = 0, clock = 0, warm = again, step = -1, left = 0, skip = 0, worst = 0, ended = 0, line = -1;
   el.hidden = false; document.body.classList.add('booting'); el.classList.remove('bye'); $('bootT').textContent = ''; $('bootS').textContent = test ? 'Tuning to your device' : 'Falling in';
+  const gl = $('gl').getContext('webgl2'), dot = new Uint8Array(4), probe = () => gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
   const mid = () => { const a = [...ms].sort((x, y) => x - y); return a[a.length >> 1] || 16; };
   const scene = (id) => { world.setTheme('tale'); world.setTale(id); ms.length = 0; left = 0.5; skip = 4; };
   const end = (fps) => { if (ended) return; ended = performance.now(); $('bootL').textContent = ''; if (test) { store({ tier: tierNow, fps }); $('bootT').textContent = `${NAMES[tierNow]} graphics · ${fps} fps`; } };
@@ -398,15 +429,15 @@ function startBoot(again = false) {
     useTier(LEVEL[Math.min(LEVEL.length - 1, Math.max(i + 1, m > 42 ? 3 : m > 27 ? 2 : 1))]); scene(TOUR[tries.length % 3]); };
   useTier(test ? 'ultra' : wantTier()); scene(TOUR[0]); if (!again) world.warm().then(() => { warm = true; });
   boot = (dt) => {
-    clock += dt; const k = Math.exp(-((clock * 2) % 1) * 5), f = { bass: 0.45 + 0.4 * k, mid: 0.5, treble: 0.4, kick: k * 0.7 }; for (let i = 0; i < 32; i++) spec[i] = 0.25 + 0.35 * k * (1 - i / 40); world.loud(0.95); world.frame(dt, f, 1, spec, false);
+    clock += dt; const k = Math.exp(-((clock * 2) % 1) * 5), f = { bass: 0.45 + 0.4 * k, mid: 0.5, treble: 0.4, kick: k * 0.7 }; for (let i = 0; i < 32; i++) spec[i] = 0.25 + 0.35 * k * (1 - i / 40); world.loud(0.95); world.frame(dt, f, 1, spec, false); if (test && !ended) probe(); // wait for the graphics chip, so the clock sees finished frames and not just requested ones
     const n = (Math.floor(clock / 1.3) + (again ? 3 : 0)) % LINES.length; if (n !== line && !ended) { line = n; $('bootL').textContent = LINES[n]; }
     { const p = (clock / 1.3) % 1, o = Math.min(1, p / 0.25, (1 - p) / 0.2), l = $('bootL'); l.style.opacity = o; l.style.transform = `scale(${0.94 + p * 0.12})`; l.style.filter = o < 1 && !reduce ? `blur(${(1 - o) * 6}px)` : ''; } // each line surfaces, hangs there and dissolves
     if (bootReady && warm && !ended) {
       if (!test) { if (clock > 0.7) end(); }
       else if (step < 0) { step = 0; scene(TOUR[0]); }
       else if (skip > 0) skip--;
-      else { ms.push(dt * 1000); left -= dt; if (left <= 0 && ms.length >= 4) { if (tries.length) judge(mid()); else { worst = Math.max(worst, mid()); if (++step < TOUR.length) scene(TOUR[step]); else judge(worst); } } }
-      if (performance.now() - t0 > 20000) end(Math.round(1000 / mid()));
+      else { ms.push(dt * 1000); left -= dt; if (left <= 0 && ms.length >= 4) { if (tries.length) judge(mid()); else if (mid() > 70) { useTier('low'); end(Math.round(1000 / mid())); } /* far too slow: no need to try the rest */ else { worst = Math.max(worst, mid()); if (++step < TOUR.length) scene(TOUR[step]); else judge(worst); } } }
+      if (performance.now() - t0 > 20000) { if (test && mid() > 30) useTier('low'); end(Math.round(1000 / mid())); }
     } else if (!ended && performance.now() - t0 > 15000) bootReady = warm = true;
     const goal = ended ? 1 : 0.35 * (bootReady ? 1 : got.horizon || 0) + (warm ? 0.1 : 0) + (test ? 0.5 * Math.min(1, (Math.max(0, step) + tries.length) / 4) : 0.4); bar += Math.max(0, goal - bar) * (1 - Math.exp(-dt * (ended ? 14 : 5))); $('bootB').style.transform = `scaleX(${bar})`; $('bootP').setAttribute('aria-valuenow', Math.round(bar * 100));
     if (ended && performance.now() - ended > (test ? 1200 : 250)) { boot = null; if (!test) useTier(wantTier()); look = theme = ''; refresh(); world.dip(); gfxSay(); document.body.classList.remove('booting'); el.classList.add('bye'); setTimeout(() => { el.hidden = true; }, 520); if (mode === 'menu' && $('menu').dataset.p === 'play') { wantPreview = true; preview(); } }
@@ -432,6 +463,7 @@ document.querySelectorAll('[data-v-set]').forEach((el) => { el.oninput = () => {
 document.querySelectorAll('[data-t-set]').forEach((b) => { b.onclick = () => { const [k, v] = b.dataset.tSet.split(':'); setCfg({ [k]: v === '1' }); if (k === 'buzz' && v === '1') navigator.vibrate?.(30); }; });
 if (!navigator.vibrate || !matchMedia('(any-pointer: coarse)').matches) $('buzzRow').hidden = true;
 $('sendPlays').onclick = async () => { const text = report(), b = $('sendPlays'), say = (m) => { b.textContent = m; setTimeout(() => { b.textContent = 'Share my play report'; }, 2200); };
+  if (APP) { shell.share(text); return; }
   if (phone.matches && navigator.share) { try { await navigator.share({ title: 'INFALL play report', text }); return; } catch (e) { if (e.name === 'AbortError') return; } } try { await navigator.clipboard.writeText(text); say('Copied. Paste it in a chat'); } catch { say('Could not copy here'); } };
 let sure = 0; $('wipe').onclick = () => { const b = $('wipe'); if (Date.now() - sure > 4000) { sure = Date.now(); b.textContent = 'Tap again to delete'; setTimeout(() => { b.textContent = 'Delete scores'; }, 4000); return; } sure = 0; plays = []; bests = {}; try { localStorage.removeItem(LOG); localStorage.removeItem(BEST); } catch { /* storage blocked */ } b.textContent = 'Deleted'; playSay(); refresh(); };
 playSay(); $('setReset').onclick = () => { hush(); setCfg({ ...DEFAULTS }); };
@@ -455,6 +487,7 @@ function tick(ts) {
       if (mode === 'play' && !n.done) { if (auto && left <= 0) cut(n, ang(n), t - T(n), true); else if (left < -(camOn ? camWin() + lag + 0.05 : lv().win.good)) { n.done = true; run.miss++; run.combo = 0; world.miss(); pop(pos(n), 'MISS', '#ff9aa8'); drop(n); hud(); } }
     }
     if (mode === 'edit' && playing && !recording) for (const n of notes) { const p = T(n); if (p > lastT && p <= t) chop(true); }
+    if (mode === 'play') { follow(t); ending(t); }
     if (mode === 'play' && ((!live && t > Math.min(OFF + END * BEAT + 0.6, song.duration + 0.3)) || (run.back === 'edit' && run.notes.every((n) => n.done) && run.total))) finish();
     if (mode === 'edit') { if (playing) { cursor = Math.min(END - 0.25, Math.max(0, beat)); if (beat >= END) stopEd(); say(); } drawTL(); }
   }
@@ -477,5 +510,7 @@ function drawFx(dt) {
   g2.textAlign = 'center'; pops = pops.filter((p) => (p.t += dt) < 0.55);
   for (const p of pops) { g2.globalAlpha = Math.min(1, 1.7 * (1 - p.t / 0.55)); g2.font = `700 ${Math.max(18, Math.min(28, W * 0.03))}px ${UIF}`; const y = p.y - 34 - (reduce ? 0 : p.t * 40); g2.lineJoin = 'round'; g2.lineWidth = 6; g2.strokeStyle = 'rgba(8,3,20,.8)'; g2.strokeText(p.text, p.x, y); g2.fillStyle = p.color; g2.fillText(p.text, p.x, y); } g2.globalAlpha = 1;
 }
+/** The phone's back button. Says true when the game used it, false when the app should step back instead. */
+window.infallBack = () => { if (!$('warn').hidden || boot) return false; if (!$('volBox').hidden) { closeVol(); return true; } if (mode === 'play') { $('quit').click(); return true; } if (mode === 'result') { $('back').click(); return true; } if (mode === 'edit') { $('eBack').click(); return true; } if ($('menu').dataset.p !== 'home') { go('home'); return true; } return false; };
 window.__kk = { get lag() { return lag; }, set cam(v) { camOn = v; }, cfg, vol, ac, go, SONGS, get theme() { return theme; }, get pv() { return pv; }, hands, eye, onHands, blade, handPx, useOwn, useFile, isTap, T, shown, world, charts, now, toScreen, pos, cellPx, get run() { return run; }, get mode() { return mode; }, set auto(v) { auto = v; }, get song() { return song; }, get bpm() { return 60 / BEAT; }, get off() { return OFF; }, begin, seek, set diff(d) { diff = d; refresh(); } };
-setMode('menu'); startBoot(); useOwn(0).finally(() => { bootReady = true; }).then(() => loadSong(SONGS[1]).catch(() => {})); requestAnimationFrame(tick);
+setMode('menu'); warnFirst(); useOwn(0).finally(() => { bootReady = true; }).then(() => loadSong(SONGS[1]).catch(() => {})); requestAnimationFrame(tick);

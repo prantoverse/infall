@@ -11,9 +11,12 @@ export const SONGS = [
     hookA: [74, 0, 0, 77, 0, 0, 76, 0, 74, 0, 0, 69, 0, 0, 72, 0], hookB: [81, 0, 77, 0, 0, 82, 81, 0, 77, 0, 74, 0, 76, 0, 77, 73] },
   { id: 'ladyblue', name: 'Lady Blue', by: 'Syed The General', blurb: 'Steady, with quiet valleys', time: '3:44', world: 'tale', scene: 'ladyblue', hue: 0.6, art: 'ladyblue', bpm: 100, chart: true },
   { id: 'takeme', name: 'Take Me Away', by: 'Syed The General', blurb: 'Short and full of energy', time: '2:09', world: 'tale', scene: 'takeme', hue: 0.84, art: 'takeme', bpm: 140, chart: true },
-  { id: 'aeon', name: 'AEON', by: 'Syed The General', blurb: 'Two big climbs', time: '2:25', world: 'tale', scene: 'aeon', hue: 0.1, art: 'aeon', bpm: 140, chart: true },
+  { id: 'aeon', name: 'AEON', by: 'Syed The General', blurb: 'Two big climbs', time: '2:25', world: 'tale', scene: 'aeon', hue: 0.1, art: 'aeon', bpm: 140, chart: true, finale: 140.6 },
   { id: 'decision', name: 'Decision', by: 'Syed The General', blurb: 'The long one. Pace yourself.', time: '4:46', world: 'tale', scene: 'decision', hue: 0.985, art: 'decision', bpm: 86, chart: true },
   { id: 'bundle', name: 'Bundle Bundle', by: 'Syed The General ft. Shadhokinz', blurb: 'The fastest track here', time: '3:27', world: 'tale', scene: 'bundle', hue: 0.56, art: 'bundle', bpm: 176, chart: true },
+  // One run through all five album worlds, made by tools/make_remix.py. path: where each world begins, in seconds. Opens after finishing any `need` songs.
+  { id: 'remix', name: 'Remix', by: 'Syed The General', blurb: 'Fall through all five worlds', time: '2:19', world: 'tale', scene: 'ladyblue', hue: 0.6, art: 'remix', bpm: 120, tag: '5 worlds', chart: true, need: 3,
+    path: [{ at: 0, scene: 'ladyblue', hue: 0.6 }, { at: 28.8, scene: 'decision', hue: 0.985 }, { at: 56.707, scene: 'takeme', hue: 0.84 }, { at: 84.136, scene: 'aeon', hue: 0.1 }, { at: 111.564, scene: 'bundle', hue: 0.56 }] },
 ];
 /** Song sections, scaled to the song's length: intro, A, B, break, C, end. */
 export const sectionOf = (g, bar) => { const k = g.bars - 32; return bar < 4 ? 'intro' : bar < 12 + k / 2 ? 'A' : bar < 20 + k / 2 ? 'B' : bar < 24 + k / 2 ? 'break' : bar < g.bars - 1 ? 'C' : 'end'; };

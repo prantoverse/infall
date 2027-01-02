@@ -18,6 +18,7 @@ float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fr
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return texture2D(uNz,(i+f+.5)/256.).r; }
 float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*vn(p); p=p*2.03+17.; a*=.5; } return s; }`;
 
+export const FALL = 0.85, LAND = 0.75; // seconds to be swallowed, and to land
 export function makeWorld(canvas, reduce) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
@@ -271,19 +272,22 @@ export function makeWorld(canvas, reduce) {
     setSize(w, h) { this.rt.setSize(Math.max(2, Math.ceil(w / 2)), Math.max(2, Math.ceil(h / 2))); }
     render(r, write, read) { shafts.uniforms.tDiffuse.value = read.texture; r.setRenderTarget(this.rt); this.draw.render(r); r.setRenderTarget(read); const ac = r.autoClear; r.autoClear = false; this.lay.render(r); r.autoClear = ac; } })();
   composer.addPass(soft); composer.addPass(new OutputPass());
-  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, tSoft: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uCube: { value: 1 } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform sampler2D tDiffuse,tSoft; uniform float uA,uS,uDim,uW,uT,uCube; uniform vec2 uPx; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+  const lens = new ShaderPass({ uniforms: { tDiffuse: { value: null }, tSoft: { value: null }, uA: { value: 0 }, uS: { value: 0 }, uDim: { value: 1 }, uW: { value: 0 }, uT: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uCube: { value: 1 }, uGate: { value: new THREE.Vector2(0.5, 0.5) }, uAs: { value: 1.7 }, uIn: { value: 0 }, uOut: { value: 9 }, uZ: { value: 1 }, uRim: { value: new THREE.Color(1, 1, 1) } }, vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse,tSoft; uniform float uA,uS,uDim,uW,uT,uCube,uAs,uIn,uOut,uZ; uniform vec3 uRim; uniform vec2 uPx,uGate; varying vec2 v; float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
     float lu(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
     // smooths stair-steps along edges (after Timothy Lottes' FXAA)
     vec4 aa(vec2 q){ vec4 M=texture2D(tDiffuse,q); vec3 a=texture2D(tDiffuse,q+vec2(-1.,-1.)*uPx).rgb, b=texture2D(tDiffuse,q+vec2(1.,-1.)*uPx).rgb, c=texture2D(tDiffuse,q+vec2(-1.,1.)*uPx).rgb, e=texture2D(tDiffuse,q+vec2(1.,1.)*uPx).rgb; float A=lu(a),B=lu(b),C=lu(c),E=lu(e),m=lu(M.rgb),lo=min(m,min(min(A,B),min(C,E))),hi=max(m,max(max(A,B),max(C,E)));
       if(hi-lo<max(.04,hi*.10)) return M; vec2 d=vec2(-((A+B)-(C+E)),(A+C)-(B+E)); d=clamp(d/(min(abs(d.x),abs(d.y))+max((A+B+C+E)*.03125,.0078)),-8.,8.)*uPx; vec3 x=.5*(texture2D(tDiffuse,q-d/6.).rgb+texture2D(tDiffuse,q+d/6.).rgb), y=.5*x+.25*(texture2D(tDiffuse,q-d*.5).rgb+texture2D(tDiffuse,q+d*.5).rgb); float Y=lu(y); return vec4(Y<lo||Y>hi?x:y,M.a); }
-    void main(){ vec2 d=v-.5; float e0=length(d*vec2(1.,.9)), ed=smoothstep(.26,.6,e0)*uW; float cube=clamp(texture2D(tDiffuse,v).a,0.,1.)*uCube; vec2 q=v+ed*.016*vec2(sin(v.y*13.+uT*1.1),cos(v.x*11.-uT*.9))*(1.-cube);
+    void main(){ vec2 d=v-.5; float e0=length(d*vec2(1.,.9)), ed=smoothstep(.26,.6,e0)*uW; float cube=clamp(texture2D(tDiffuse,v).a,0.,1.)*uCube; vec2 q=v+ed*.016*vec2(sin(v.y*13.+uT*1.1),cos(v.x*11.-uT*.9))*(1.-cube); q=mix(uGate+(q-uGate)*uZ,q,cube);
       // colour fringes only toward the edges of the picture, and never on a cube
       vec2 o=d*(smoothstep(.16,.62,e0)*(.0045+uA*.004)+ed*.010)*(1.-cube); vec4 M=aa(q); vec3 c=M.rgb; vec4 cr=texture2D(tDiffuse,q+o), cb=texture2D(tDiffuse,q-o); float k=step(1e-5,dot(o,o)); c.r=mix(c.r,cr.r,k*(1.-cr.a*uCube)); c.b=mix(c.b,cb.b,k*(1.-cb.a*uCube));
       // a soft dark halo behind each cube lifts it off whatever is there
       float h1=smoothstep(0.,.8,texture2D(tSoft,v).a)*uCube;
       float g=lu(c); vec3 w=mix(vec3(g),c,1.04); w=mix(w,w*w*(3.-2.*w),.55); w*=mix(.93,1.,smoothstep(.0,.45,e0)); w*=mix(1.,smoothstep(.80,.24,length(d*vec2(1.,.92))),.92); w*=1.-.50*h1; // the world: contrast, vignette, halo
-      vec3 f=mix(c,c*c*(3.-2.*c),.35); f=mix(vec3(lu(f)),f,1.14)*1.07; c=mix(w,f,cube); c*=uDim; c+=(h(v*917.+uS)-.5)*.018*(1.-cube); gl_FragColor=vec4(c,1.); }` });
+      vec3 f=mix(c,c*c*(3.-2.*c),.35); f=mix(vec3(lu(f)),f,1.14)*1.07; 
+      // falling between worlds: uIn is the dark growing out of the gate, uOut the next world opening inside it. Cubes stay on top.
+      if(uIn>0.||uOut<9.){ float e=length((v-uGate)*vec2(uAs,1.)), a=uIn>0.?1.-smoothstep(uIn-.012,uIn,e):smoothstep(uOut-.012,uOut,e), R=uIn>0.?uIn:uOut; float ring=pow(.5+.5*sin(log(e+.02)*9.-uT*16.),6.)*smoothstep(0.,.5,e)*.32; w=mix(w,uRim*ring,a); w+=uRim*(exp(-abs(e-R)*26.)*.55+exp(-abs(e-R)*120.)*.9)*min(1.,R*4.); }
+      c=mix(w,f,cube); c*=uDim; c+=(h(v*917.+uS)-.5)*.018*(1.-cube); gl_FragColor=vec4(c,1.); }` });
   lens.uniforms.tSoft.value = soft.rt.texture; composer.addPass(lens);
 
   const v = new THREE.Vector3(); let probed = false;
@@ -300,7 +304,7 @@ export function makeWorld(canvas, reduce) {
   let open = 0, lastKick = 0, blink = 0, glory = 0, intro = 0, dim = 1, px = 0, py = 0; addEventListener('pointermove', (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; });
   function frame(dt, f, want, spec, calm) {
     if (drift) setTint(hue + dt * drift * (0.35 + f.mid * 1.3)); u.uAcc.value.lerp(acc, 1 - Math.exp(-dt * 3)); { const a = u.uT.value * 0.26, wide = cam.aspect > 1; orb.scale.setScalar(HOLE_R * 0.27); orb.position.set(Math.cos(a) * HOLE_R * (wide ? 2.7 : 1.4), (Math.sin(a) * 0.22 + 1.85) * HOLE_R, 3); orb.rotation.set(a * 0.7, a, 0); }
-    tales.frame(dt, loud, calm);
+    tales.frame(dt, loud, calm); tales.breakClock(endT, base0.z * 0.205, reduce);
     blink *= Math.exp(-dt * 7); u.uBlink.value = Math.min(1, blink * 1.2); u.uGlow.value += (glory - u.uGlow.value) * (1 - Math.exp(-dt * 1.5)); u.uTrip.value += ((calm ? trip * 0.35 : reduce ? trip * 0.4 : trip) - u.uTrip.value) * (1 - Math.exp(-dt * 1.4)); intro = Math.max(0, intro - dt / 2.2); dim += (1 - dim) * (1 - Math.exp(-dt * (intro > 0.55 ? 0.8 : 4)));
     { const k = 1 - Math.exp(-dt * 3); u.uTop.value.lerp(mood[0], k); u.uMidC.value.lerp(mood[1], k); u.uLow.value.lerp(mood[2], k); }
     open += (want - open) * (1 - Math.exp(-dt * (want > open ? 2.6 : 4))); if (Math.abs(want - open) < 0.002) open = want; const t = u.uT.value; u.uOpen.value = open; api.disk.scale.setScalar(Math.max(0.001, HOLE_R * open)); api.disk.visible = open > 0.01 ;
@@ -315,8 +319,17 @@ export function makeWorld(canvas, reduce) {
     for (let i = flares.length - 1; i >= 0; i--) { const m = flares[i], d = m.userData; d.t += dt / 0.2; const k = 1 - d.t; if (k <= 0) { scene.remove(m); m.material.dispose(); if (d.tap) m.geometry.dispose(); flares.splice(i, 1); continue; } m.material.opacity = k * k; if (d.tap) m.scale.setScalar(0.5 + (1 - k * k) * 1.5); else m.scale.set(2.2 + (1 - k) * 4, 0.09 * k, 1); }
     if (!reduce) { const k = calm ? 1 : 0, e = intro * intro * (3 - 2 * intro); cam.position.set(Math.sin(u.uT.value * 0.31) * 0.05 + k * px * 0.9, base0.y + Math.sin(u.uT.value * 0.43) * 0.04 - k * py * 0.4, base0.z - f.kick * 0.07 * (1 - k) + e * 9); cam.updateMatrixWorld(); }
     lens.uniforms.uA.value = reduce ? 0 : f.kick; lens.uniforms.uS.value = u.uT.value % 10; lens.uniforms.uDim.value = dim; lens.uniforms.uT.value = u.uT.value; lens.uniforms.uW.value = reduce || calm ? 0 : u.uTrip.value * u.uDream.value; v.copy(center).project(cam); shafts.uniforms.uH.value.set(v.x / 2 + 0.5, v.y / 2 + 0.5); shafts.uniforms.uP.value = (name === 'tale' ? 0.12 : 1) * open * (0.26 + 0.3 * f.bass + (reduce ? 0 : 0.5 * f.kick)); shafts.uniforms.uR.value.set(cam.aspect, HOLE_R / (2 * (base0.z - HOLE_Z) * Math.tan((cam.fov * Math.PI) / 360))); shafts.uniforms.uT.value = u.uT.value % 7;
-    if (!probed) { probed = true; probe(); } composer.render(dt);
+    sink(); if (!probed) { probed = true; probe(); } composer.render(dt);
     slow = dt > (calm ? 0.05 : 0.024) ? slow + dt : Math.max(0, slow - dt * 0.5); if (slow > 2 && !hq) { slow = 0; if (!onSlow() && quality > 0.7) { quality -= 0.15; relayout(); } } // keep weak phones smooth
+  }
+  let fallT = null, endT = null;
+  /** Falling from one world into the next. fallT is seconds from the landing: before it the gate swallows the picture, after it the new world opens. */
+  function sink() {
+    const L = lens.uniforms, t = fallT; L.uIn.value = 0; L.uOut.value = 9; L.uZ.value = 1; if (t === null || t < -FALL || t > LAND) return;
+    if (reduce) { L.uDim.value *= Math.min(1, Math.abs(t) / (t < 0 ? FALL : LAND)); return; }
+    L.uGate.value.copy(shafts.uniforms.uH.value); L.uAs.value = cam.aspect; const r0 = shafts.uniforms.uR.value.y, far = 0.62 * Math.hypot(cam.aspect, 1) + 0.15; L.uRim.value.copy(acc).multiplyScalar(0.9);
+    if (t < 0) { const k = 1 + t / FALL, e = k * k * k; L.uZ.value = 1 - 0.6 * k * k; L.uIn.value = 0.001 + r0 * Math.min(1, k * 3) + (far - r0) * e; }
+    else { const k = t / LAND, e = k * k * (3 - 2 * k), r = 0.02 + far * e; L.uOut.value = r; L.uZ.value = Math.min(2.4, Math.max(1, 0.5 / r)); }
   }
   /** Build every material's program ahead of time so the first cube, cut and shockwave do not stutter. */
   function warm() {
@@ -335,5 +348,5 @@ export function makeWorld(canvas, reduce) {
   function setTier(n) { const t = TIERS[n] || TIERS.high; quality = 1; slow = 0; tales.density(t.crowd); if (t !== tier) { const aa = t.aa === 4 && (devicePixelRatio || 1) >= 2 && t !== TIERS.ultra ? 2 : t.aa; for (const r of [composer.renderTarget1, composer.renderTarget2]) if (r.samples !== aa) { r.samples = aa; r.dispose(); } } tier = t; relayout(); }
   /** A world made from a song's cover. The colours come with it. */
   function setTale(id) { drift = 0; trip = 0; u.uTrip.value = 0; const t = tales.show(id); if (!t) return; scenery(); mood = [t.top, t.mid, t.low]; u.uTop.value.copy(t.top); u.uMidC.value.copy(t.mid); u.uLow.value.copy(t.low); acc.copy(t.sun); u.uAcc.value.copy(acc); shafts.uniforms.uCol.value.set(...t.shaft); probed = false; }
-  return { setTale, loud: (v) => { loud = v; }, lighten: (v) => { cam2 = v ? 0.75 : 1; relayout(); }, setTier, set onSlow(fn) { onSlow = fn; }, setReduce: (v) => { reduce = v; }, setTheme, setHue, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { drift = 0; mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
+  return { setTale, fall: (t) => { fallT = t; }, finale: (t) => { if (t !== null && endT === null) { tales.hero; scenery(); } endT = t; }, run: tales.run, loud: (v) => { loud = v; }, lighten: (v) => { cam2 = v ? 0.75 : 1; relayout(); }, setTier, set onSlow(fn) { onSlow = fn; }, setReduce: (v) => { reduce = v; }, setTheme, setHue, miss: () => { blink = 1; }, glory: (v) => { glory = v; }, awaken: () => { intro = 1; dim = 0; u.uRip.value = 9; }, dip: () => { dim = 0; }, setMood: (i, now) => { drift = 0; mood = MOODS[i] || MOODS[0]; trip = TRIP[i] ?? 0; if (now) { u.uTop.value.copy(mood[0]); u.uMidC.value.copy(mood[1]); u.uLow.value.copy(mood[2]); } }, warm, scene, cam, u, cube, half, guide, burst, flare, wave, layout, frame, throat, set onQuality(fn) { relayout = fn; } };
 }

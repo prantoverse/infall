@@ -29,7 +29,7 @@ three.js (MIT), MediaPipe Pose (Apache 2.0), and open-licensed fonts (OFL). The 
 
 Game design and art direction by Pranto. Code written with Claude.
 
-The product page is `index.html`, the game is `play.html`. Scores and play history stay in the player's browser.
+The product page is `index.html`. Scores and play history stay in the player's browser.
 
 ## Ownership
 © 2027 Mutakabbirul Islam (Pranto). All rights reserved. See [LICENSE](LICENSE). Songs by Syed The General belong to the artists.
