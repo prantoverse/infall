@@ -3,7 +3,7 @@
 import re, time, json, pathlib
 v = time.strftime('%m%d%H%M%S'); root = pathlib.Path(__file__).parent
 mods = ['world.js','tales.js','song.js','maps.js','automap.js','listen.js','camera.js']
-p = root/'index.html'; h = p.read_text()
+p = root/'play.html'; h = p.read_text()
 imports = {'three': './lib/three.module.min.js', **{'./'+m: f'./{m}?v={v}' for m in mods}}
 h = re.sub(r'<script type="importmap">.*?</script>', '<script type="importmap">'+json.dumps({'imports': imports}, separators=(',', ':'))+'</script>', h)
 h = re.sub(r'<html lang="en"[^>]*>', f'<html lang="en" data-v="{v}">', h)

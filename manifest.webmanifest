@@ -1,1 +1,1 @@
-{"name":"INFALL","short_name":"INFALL","start_url":"./","display":"fullscreen","orientation":"landscape","background_color":"#120824","theme_color":"#120824","icons":[{"src":"art/icon.png","sizes":"512x512","type":"image/png"}]}
+{"name":"INFALL","short_name":"INFALL","start_url":"./play.html","display":"fullscreen","orientation":"landscape","background_color":"#120824","theme_color":"#120824","icons":[{"src":"art/icon.png","sizes":"512x512","type":"image/png"}]}
